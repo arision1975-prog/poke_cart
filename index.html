@@ -10,51 +10,27 @@
       touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
       font-family: system-ui, -apple-system, sans-serif;
     }
-    /* 写真は上半分（空・合間帯）のみに限定 */
     #bg-wrap {
       position: fixed; left: 0; right: 0; top: 0; height: 52%;
       overflow: hidden; z-index: 0; pointer-events: none;
     }
-    #bg-strip {
-      position: relative; width: 100%; height: 100%;
-      will-change: transform;
-    }
-    #bg-strip img {
-      display: block; width: 100%; height: 100%;
-      object-fit: cover; object-position: center 40%;
-    }
+    #bg-strip { position: relative; width: 100%; height: 100%; will-change: transform; }
+    #bg-strip img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 40%; }
     #bg-strip img + img { display: none; }
 
-    /* 横画面：中央配置＋左右へ広げる＋上から少し下へ引き伸ばす */
     @media (orientation: landscape) {
-      #bg-wrap {
-        left: 50%; width: 132%; height: 64%;
-        transform: translateX(-50%);
-      }
-      #bg-strip img {
-        width: 100%; height: 100%;
-        object-fit: fill;
-        object-position: center 45%;
-      }
+      #bg-wrap { left: 50%; width: 132%; height: 64%; transform: translateX(-50%); }
+      #bg-strip img { width: 100%; height: 100%; object-fit: fill; object-position: center 45%; }
     }
 
-    /* 完全不透明の前景マスク（山の合間 / ビルの合間 / 高速は上部全面） */
-    #fg-mask {
-      position: fixed; left: 0; right: 0; top: 0; height: 56%;
-      z-index: 1; pointer-events: none;
-    }
-    /* 画面下半分は完全に不透明な地面・コース領域（写真なし） */
-    #ground-cover {
-      position: fixed; left: 0; right: 0; bottom: 0; height: 44%;
-      z-index: 2; pointer-events: none;
-    }
-
+    #fg-mask { position: fixed; left: 0; right: 0; top: 0; height: 56%; z-index: 1; pointer-events: none; }
+    #ground-cover { position: fixed; left: 0; right: 0; bottom: 0; height: 44%; z-index: 2; pointer-events: none; }
     canvas#gl { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 3; display: block; }
 
     .hud { position: fixed; top: 10px; left: 12px; z-index: 5; color: #fff; font-size: 13px; font-weight: 700; text-shadow: 0 2px 6px #000a; pointer-events: none; }
     .hud span { display: inline-block; margin-right: 10px; }
 
-    .top-actions { position: fixed; top: 36px; left: 12px; z-index: 6; display: flex; gap: 6px; }
+    .top-actions { position: fixed; top: 36px; left: 12px; z-index: 6; display: flex; gap: 6px; flex-wrap: wrap; }
     .mini-btn {
       padding: 5px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.35);
       background: rgba(0,0,0,0.65); color: #fff; font-size: 11px; font-weight: 700; cursor: pointer;
@@ -137,6 +113,7 @@
   <div class="top-actions">
     <button id="pad-toggle" class="mini-btn" type="button">PAD: LEFT</button>
     <button id="menu-btn" class="mini-btn" type="button">コース/背景変更</button>
+    <button id="snd-toggle" class="mini-btn" type="button">SND: ON</button>
   </div>
   <canvas id="minimap" width="232" height="232"></canvas>
 
@@ -195,20 +172,151 @@
     addEventListener('error', e => showErr(`Error: ${e.message || e.type}`));
     addEventListener('unhandledrejection', e => showErr(`Promise Error: ${e.reason?.message || e.reason}`));
 
+    // === Web Audio サウンドエンジン（BGM・アクセル音・カーブスキール音） ===
+    const sound = (() => {
+      let ctx = null, master = null, enabled = true;
+      let engineOsc = null, engineSub = null, engineFilter = null, engineGain = null;
+      let skidGain = null, skidFilter = null;
+      let bgmTimer = null, step = 0, courseTheme = 'mountain';
+
+      const THEMES = {
+        mountain: { bpm: 132, bass: [110, 110, 146.8, 130.8, 98, 98, 130.8, 146.8], lead: [440, 523.3, 659.3, 523.3, 392, 493.9, 587.3, 493.9] },
+        neon:     { bpm: 124, bass: [82.4, 82.4, 98, 110, 73.4, 73.4, 98, 123.5], lead: [329.6, 0, 392, 493.9, 293.7, 0, 392, 440] },
+        highway:  { bpm: 146, bass: [130.8, 130.8, 130.8, 174.6, 146.8, 146.8, 196, 174.6], lead: [523.3, 659.3, 784, 659.3, 587.3, 784, 880, 784] },
+      };
+
+      function ensureContext() {
+        if (ctx) {
+          if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+          return;
+        }
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        ctx = new AC();
+        master = ctx.createGain();
+        master.gain.value = enabled ? 0.55 : 0;
+        master.connect(ctx.destination);
+
+        // エンジン音
+        engineOsc = ctx.createOscillator();
+        engineSub = ctx.createOscillator();
+        engineOsc.type = 'sawtooth';
+        engineSub.type = 'triangle';
+        engineFilter = ctx.createBiquadFilter();
+        engineFilter.type = 'lowpass';
+        engineFilter.frequency.value = 260;
+        engineGain = ctx.createGain();
+        engineGain.gain.value = 0.0001;
+
+        engineOsc.connect(engineFilter);
+        engineSub.connect(engineFilter);
+        engineFilter.connect(engineGain);
+        engineGain.connect(master);
+        engineOsc.start();
+        engineSub.start();
+
+        // カーブ／スキール音（ノイズ＋バンドパス）
+        const bufLen = ctx.sampleRate * 1.5;
+        const buf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < bufLen; i++) data[i] = Math.random() * 2 - 1;
+
+        const noise = ctx.createBufferSource();
+        noise.buffer = buf;
+        noise.loop = true;
+
+        skidFilter = ctx.createBiquadFilter();
+        skidFilter.type = 'bandpass';
+        skidFilter.frequency.value = 1450;
+        skidFilter.Q.value = 4.2;
+
+        skidGain = ctx.createGain();
+        skidGain.gain.value = 0.0001;
+
+        noise.connect(skidFilter);
+        skidFilter.connect(skidGain);
+        skidGain.connect(master);
+        noise.start();
+
+        startBgmLoop();
+      }
+
+      function playTone(freq, type, dur, gainVal) {
+        if (!ctx || !enabled || !freq) return;
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.exponentialRampToValueAtTime(gainVal, now + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        osc.connect(g);
+        g.connect(master);
+        osc.start(now);
+        osc.stop(now + dur + 0.02);
+      }
+
+      function startBgmLoop() {
+        clearInterval(bgmTimer);
+        const t = THEMES[courseTheme] || THEMES.mountain;
+        const intervalMs = (60 / t.bpm / 2) * 1000;
+        bgmTimer = setInterval(() => {
+          if (!ctx || !enabled || ctx.state !== 'running') return;
+          const th = THEMES[courseTheme] || THEMES.mountain;
+          const i = step % th.bass.length;
+          playTone(th.bass[i], 'triangle', 0.22, 0.14);
+          if (th.lead[i]) playTone(th.lead[i], 'square', 0.14, 0.045);
+          step++;
+        }, intervalMs);
+      }
+
+      function setTheme(id) {
+        courseTheme = id;
+        if (ctx) startBgmLoop();
+      }
+
+      function updateDriving(active, speedNorm, steerMag, offRoad, boosting) {
+        if (!ctx || !enabled || !active) {
+          if (engineGain && ctx) engineGain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.08);
+          if (skidGain && ctx) skidGain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.06);
+          return;
+        }
+        const now = ctx.currentTime;
+        const clampedSpd = Math.max(0, Math.min(1.4, speedNorm));
+        const rpmFreq = 58 + clampedSpd * 135 + (boosting ? 35 : 0);
+        engineOsc.frequency.setTargetAtTime(rpmFreq, now, 0.05);
+        engineSub.frequency.setTargetAtTime(rpmFreq * 0.5, now, 0.05);
+        engineFilter.frequency.setTargetAtTime(220 + clampedSpd * 980 + (boosting ? 500 : 0), now, 0.06);
+        engineGain.gain.setTargetAtTime(0.06 + clampedSpd * 0.08, now, 0.08);
+
+        const skidAmt = clampedSpd > 0.35 ? Math.max(0, Math.min(1, (steerMag - 0.28) * 1.45 + (offRoad ? 0.35 : 0))) : 0;
+        skidFilter.frequency.setTargetAtTime(offRoad ? 650 : (1300 + clampedSpd * 480), now, 0.06);
+        skidGain.gain.setTargetAtTime(0.0001 + skidAmt * (offRoad ? 0.13 : 0.095), now, 0.05);
+      }
+
+      function toggle() {
+        enabled = !enabled;
+        ensureContext();
+        if (master && ctx) master.gain.setTargetAtTime(enabled ? 0.55 : 0, ctx.currentTime, 0.04);
+        return enabled;
+      }
+
+      return { ensureContext, setTheme, updateDriving, toggle, isEnabled: () => enabled };
+    })();
+
+    const sndBtn = document.getElementById('snd-toggle');
+    sndBtn.addEventListener('click', () => {
+      const on = sound.toggle();
+      sndBtn.textContent = `SND: ${on ? 'ON' : 'OFF'}`;
+    });
+
     const COURSE_SPECS = [
       {
-        id: 'mountain',
-        name: '山サーキット',
-        desc: '山の合間から写真・ジャンプ台あり',
-        noOut: false,
-        roadColor: '#334155',
-        curbColor: '#ef4444',
-        fogColor: 0x1b3b23,
-        fogDensity: 0.0018,
+        id: 'mountain', name: '山サーキット', desc: '山の合間から写真・ジャンプ台あり', noOut: false,
+        roadColor: '#334155', curbColor: '#ef4444', fogColor: 0x1b3b23, fogDensity: 0.0018,
         groundCss: 'linear-gradient(to bottom, #1b3b23 0%, #142c1a 100%)',
-        bgHeightPortrait: '52%',
-        bgHeightLandscape: '64%',
-        bgFilter: 'saturate(1.06) contrast(1.04)',
+        bgHeightPortrait: '52%', bgHeightLandscape: '64%', bgFilter: 'saturate(1.06) contrast(1.04)',
         points: [
           [-260, -180], [-80, -180], [110, -180], [290, -180],
           [385, -110], [355, 10],   [225, 35],   [155, 125],
@@ -218,18 +326,10 @@
         ramps: [0.16, 0.66],
       },
       {
-        id: 'neon',
-        name: '夜のネオン街',
-        desc: 'ビルの隙間から写真・夜景',
-        noOut: false,
-        roadColor: '#1e1b4b',
-        curbColor: '#ec4899',
-        fogColor: 0x120d24,
-        fogDensity: 0.0021,
+        id: 'neon', name: '夜のネオン街', desc: 'ビルの隙間から写真・夜景', noOut: false,
+        roadColor: '#1e1b4b', curbColor: '#ec4899', fogColor: 0x120d24, fogDensity: 0.0021,
         groundCss: 'linear-gradient(to bottom, #120d24 0%, #0b0717 100%)',
-        bgHeightPortrait: '50%',
-        bgHeightLandscape: '60%',
-        bgFilter: 'brightness(0.75) contrast(1.2) saturate(1.25)',
+        bgHeightPortrait: '50%', bgHeightLandscape: '60%', bgFilter: 'brightness(0.75) contrast(1.2) saturate(1.25)',
         points: [
           [-240, -160], [-40, -160], [160, -160], [310, -120],
           [260, -10],  [130, 40],   [210, 150],  [80, 250],
@@ -238,18 +338,10 @@
         ramps: [0.22, 0.72],
       },
       {
-        id: 'highway',
-        name: '高速道路',
-        desc: '上部全面に写真・コースアウト不可',
-        noOut: true,
-        roadColor: '#27303f',
-        curbColor: '#f59e0b',
-        fogColor: 0x182232,
-        fogDensity: 0.0012,
+        id: 'highway', name: '高速道路', desc: '上部全面に写真・コースアウト不可', noOut: true,
+        roadColor: '#27303f', curbColor: '#f59e0b', fogColor: 0x182232, fogDensity: 0.0012,
         groundCss: 'linear-gradient(to bottom, #1e293b 0%, #0f172a 100%)',
-        bgHeightPortrait: '56%',
-        bgHeightLandscape: '68%',
-        bgFilter: 'brightness(1.0) contrast(1.05)',
+        bgHeightPortrait: '56%', bgHeightLandscape: '68%', bgFilter: 'brightness(1.0) contrast(1.05)',
         points: [
           [-420, -210], [-140, -210], [140, -210], [420, -210],
           [530, -135],  [530, 15],    [420, 130],  [140, 170],
@@ -307,13 +399,9 @@
       c.width = 1600; c.height = 420;
       const g = c.getContext('2d');
       const sky = g.createLinearGradient(0, 0, 0, 420);
-      if (courseId === 'neon') {
-        sky.addColorStop(0, '#090d1e'); sky.addColorStop(0.55, '#4c1d95'); sky.addColorStop(1, '#db2777');
-      } else if (courseId === 'highway') {
-        sky.addColorStop(0, '#0284c7'); sky.addColorStop(0.6, '#fb923c'); sky.addColorStop(1, '#fef08a');
-      } else {
-        sky.addColorStop(0, '#38bdf8'); sky.addColorStop(0.68, '#bae6fd'); sky.addColorStop(1, '#e0f2fe');
-      }
+      if (courseId === 'neon') { sky.addColorStop(0, '#090d1e'); sky.addColorStop(0.55, '#4c1d95'); sky.addColorStop(1, '#db2777'); }
+      else if (courseId === 'highway') { sky.addColorStop(0, '#0284c7'); sky.addColorStop(0.6, '#fb923c'); sky.addColorStop(1, '#fef08a'); }
+      else { sky.addColorStop(0, '#38bdf8'); sky.addColorStop(0.68, '#bae6fd'); sky.addColorStop(1, '#e0f2fe'); }
       g.fillStyle = sky; g.fillRect(0, 0, 1600, 420);
       return c.toDataURL('image/png');
     }
@@ -378,14 +466,9 @@
     const worldGroup = new THREE.Group();
     scene.add(worldGroup);
 
-    let selectedCourseIdx = 0;
-    let selectedCarIdx = 0;
-    let curve = null;
-    const ROAD_HALF_W = 30;
-    const SAMPLES = 300;
-    let ramps = [];
-    let roadPts = [];
-    let mapTransform = { minX: 0, minZ: 0, scale: 1, pad: 22 };
+    let selectedCourseIdx = 0, selectedCarIdx = 0, curve = null;
+    const ROAD_HALF_W = 30, SAMPLES = 300;
+    let ramps = [], roadPts = [], mapTransform = { minX: 0, minZ: 0, scale: 1, pad: 22 };
     const racers = [];
     let started = false;
 
@@ -394,38 +477,29 @@
 
     function applyBgImage() {
       const spec = COURSE_SPECS[selectedCourseIdx];
-      const src = customPhotoUrl || buildFallbackPanorama(spec.id);
-      imgA.src = src;
+      imgA.src = customPhotoUrl || buildFallbackPanorama(spec.id);
       bgWrap.style.height = isLandscape() ? spec.bgHeightLandscape : spec.bgHeightPortrait;
       strip.style.filter = spec.bgFilter;
       document.getElementById('ground-cover').style.background = spec.groundCss;
       renderCourseMask(spec.id);
+      sound.setTheme(spec.id);
     }
 
     function buildCourseWorld(courseIdx) {
       while (worldGroup.children.length) worldGroup.remove(worldGroup.children[0]);
       ramps = [];
-
       const spec = COURSE_SPECS[courseIdx];
       scene.fog = new THREE.FogExp2(spec.fogColor, spec.fogDensity);
-
-      const pts = spec.points.map(([x, z]) => new THREE.Vector3(x, 0, z));
-      curve = new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.42);
+      curve = new THREE.CatmullRomCurve3(spec.points.map(([x, z]) => new THREE.Vector3(x, 0, z)), true, 'catmullrom', 0.42);
 
       const positions = [], uvs = [], indices = [];
       for (let i = 0; i <= SAMPLES; i++) {
-        const t = i / SAMPLES;
-        const p = curve.getPointAt(t);
-        const tan = curve.getTangentAt(t).normalize();
+        const t = i / SAMPLES, p = curve.getPointAt(t), tan = curve.getTangentAt(t).normalize();
         const right = new THREE.Vector3(-tan.z, 0, tan.x);
-        const l = p.clone().addScaledVector(right, -ROAD_HALF_W);
-        const r = p.clone().addScaledVector(right, ROAD_HALF_W);
+        const l = p.clone().addScaledVector(right, -ROAD_HALF_W), r = p.clone().addScaledVector(right, ROAD_HALF_W);
         positions.push(l.x, 0.05, l.z, r.x, 0.05, r.z);
         uvs.push(0, t * 56, 1, t * 56);
-        if (i < SAMPLES) {
-          const base = i * 2;
-          indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
-        }
+        if (i < SAMPLES) { const b = i * 2; indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2); }
       }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -446,44 +520,30 @@
       if (spec.noOut) {
         const wallMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.45 });
         for (let i = 0; i < SAMPLES; i += 3) {
-          const t = i / SAMPLES;
-          const p = curve.getPointAt(t);
-          const tan = curve.getTangentAt(t).normalize();
-          const right = new THREE.Vector3(-tan.z, 0, tan.x);
-          const yaw = Math.atan2(tan.x, tan.z);
+          const t = i / SAMPLES, p = curve.getPointAt(t), tan = curve.getTangentAt(t).normalize();
+          const right = new THREE.Vector3(-tan.z, 0, tan.x), yaw = Math.atan2(tan.x, tan.z);
           [-ROAD_HALF_W, ROAD_HALF_W].forEach(side => {
             const wp = p.clone().addScaledVector(right, side);
             const wall = new THREE.Mesh(new THREE.BoxGeometry(1.2, 3.2, 10), wallMat);
-            wall.position.set(wp.x, 1.6, wp.z);
-            wall.rotation.y = yaw;
+            wall.position.set(wp.x, 1.6, wp.z); wall.rotation.y = yaw;
             worldGroup.add(wall);
           });
         }
       }
 
       ramps = spec.ramps.map(t => {
-        const pos = curve.getPointAt(t);
-        const tan = curve.getTangentAt(t).normalize();
-        const yaw = Math.atan2(tan.x, tan.z);
-        const group = new THREE.Group();
-        group.position.copy(pos);
-        group.rotation.y = yaw;
-        const deck = new THREE.Mesh(
-          new THREE.BoxGeometry(28, 1.0, 22),
-          new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45, metalness: 0.2 })
-        );
-        deck.position.set(0, 1.6, 0);
-        deck.rotation.x = -0.22;
-        group.add(deck);
-        worldGroup.add(group);
+        const pos = curve.getPointAt(t), tan = curve.getTangentAt(t).normalize(), yaw = Math.atan2(tan.x, tan.z);
+        const group = new THREE.Group(); group.position.copy(pos); group.rotation.y = yaw;
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(28, 1.0, 22), new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45, metalness: 0.2 }));
+        deck.position.set(0, 1.6, 0); deck.rotation.x = -0.22;
+        group.add(deck); worldGroup.add(group);
         return { t, pos, yaw, radius: 17 };
       });
 
       roadPts = curve.getSpacedPoints(220);
       let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
       roadPts.forEach(p => { if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x; if (p.z < minZ) minZ = p.z; if (p.z > maxZ) maxZ = p.z; });
-      const pad = 20;
-      const scale = Math.min((mapCanvas.width - pad * 2) / Math.max(1, maxX - minX), (mapCanvas.height - pad * 2) / Math.max(1, maxZ - minZ));
+      const pad = 20, scale = Math.min((mapCanvas.width - pad * 2) / Math.max(1, maxX - minX), (mapCanvas.height - pad * 2) / Math.max(1, maxZ - minZ));
       mapTransform = { minX, minZ, scale, pad };
     }
 
@@ -492,24 +552,14 @@
       const bodyMat = new THREE.MeshStandardMaterial({ color: spec.color, roughness: 0.35, metalness: 0.25 });
       const stripeMat = new THREE.MeshStandardMaterial({ color: spec.stripe, roughness: 0.5 });
       const darkMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.8 });
-
-      const chassis = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.4, 7.6), bodyMat);
-      chassis.position.y = 1.1; root.add(chassis);
-      const cabin = new THREE.Mesh(new THREE.BoxGeometry(3.5, 1.1, 3.6), darkMat);
-      cabin.position.set(0, 2.2, -0.3); root.add(cabin);
-      const hoodStripe = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.15, 3.2), stripeMat);
-      hoodStripe.position.set(0, 1.85, 1.9); root.add(hoodStripe);
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(4.8 * spec.wing, 0.35, 1.1), darkMat);
-      wing.position.set(0, 2.55, -3.5); root.add(wing);
-
+      const chassis = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.4, 7.6), bodyMat); chassis.position.y = 1.1; root.add(chassis);
+      const cabin = new THREE.Mesh(new THREE.BoxGeometry(3.5, 1.1, 3.6), darkMat); cabin.position.set(0, 2.2, -0.3); root.add(cabin);
+      const hoodStripe = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.15, 3.2), stripeMat); hoodStripe.position.set(0, 1.85, 1.9); root.add(hoodStripe);
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(4.8 * spec.wing, 0.35, 1.1), darkMat); wing.position.set(0, 2.55, -3.5); root.add(wing);
       const tailMat = new THREE.MeshBasicMaterial({ color: 0xff2a4b });
-      const tailL = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.35, 0.2), tailMat);
-      const tailR = tailL.clone();
-      tailL.position.set(-1.3, 1.25, -3.82); tailR.position.set(1.3, 1.25, -3.82);
-      root.add(tailL, tailR);
-
-      const wheelGeo = new THREE.CylinderGeometry(0.85, 0.85, 0.7, 12);
-      wheelGeo.rotateZ(Math.PI / 2);
+      const tailL = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.35, 0.2), tailMat); const tailR = tailL.clone();
+      tailL.position.set(-1.3, 1.25, -3.82); tailR.position.set(1.3, 1.25, -3.82); root.add(tailL, tailR);
+      const wheelGeo = new THREE.CylinderGeometry(0.85, 0.85, 0.7, 12); wheelGeo.rotateZ(Math.PI / 2);
       [[-2.2, 0.85, 2.3], [2.2, 0.85, 2.3], [-2.2, 0.85, -2.3], [2.2, 0.85, -2.3]].forEach(([x, y, z]) => {
         const w = new THREE.Mesh(wheelGeo, darkMat); w.position.set(x, y, z); root.add(w);
       });
@@ -517,94 +567,71 @@
     }
 
     function initRacers(playerSpecIdx) {
-      racers.forEach(r => scene.remove(r.mesh));
-      racers.length = 0;
+      racers.forEach(r => scene.remove(r.mesh)); racers.length = 0;
       const order = [playerSpecIdx, ...CAR_SPECS.map((_, i) => i).filter(i => i !== playerSpecIdx)];
       order.forEach((specIdx, idx) => {
-        const spec = CAR_SPECS[specIdx];
-        const mesh = createCarMesh(spec);
-        scene.add(mesh);
-        const t = (1 - idx * 0.01) % 1;
-        const p = curve.getPointAt(t);
-        const tan = curve.getTangentAt(t).normalize();
-        const yaw = Math.atan2(tan.x, tan.z);
+        const spec = CAR_SPECS[specIdx], mesh = createCarMesh(spec); scene.add(mesh);
+        const t = (1 - idx * 0.01) % 1, p = curve.getPointAt(t), tan = curve.getTangentAt(t).normalize();
         racers.push({
-          isPlayer: idx === 0, spec, mesh,
-          pos: p.clone(), y: 0, vy: 0, airBoost: 0, rampCooldown: 0,
-          yaw, speed: 0, lap: 1, lastT: t, progress: idx === 0 ? 0 : -idx * 0.01,
-          aiTargetOffset: (idx - 2) * 5.2,
-          aiSpeedFactor: 0.76 + idx * 0.032,
+          isPlayer: idx === 0, spec, mesh, pos: p.clone(), y: 0, vy: 0, airBoost: 0, rampCooldown: 0,
+          yaw: Math.atan2(tan.x, tan.z), speed: 0, lap: 1, lastT: t, progress: idx === 0 ? 0 : -idx * 0.01,
+          aiTargetOffset: (idx - 2) * 5.2, aiSpeedFactor: 0.76 + idx * 0.032,
         });
       });
     }
 
     const courseList = document.getElementById('course-list');
     COURSE_SPECS.forEach((c, i) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
+      const btn = document.createElement('button'); btn.type = 'button';
       btn.className = 'course-btn' + (i === 0 ? ' active' : '');
       btn.innerHTML = `<strong>${c.name}</strong><small>${c.desc}</small>`;
       btn.onclick = () => {
         selectedCourseIdx = i;
         [...courseList.children].forEach((el, j) => el.classList.toggle('active', i === j));
-        buildCourseWorld(selectedCourseIdx);
-        applyBgImage();
-        initRacers(selectedCarIdx);
+        buildCourseWorld(selectedCourseIdx); applyBgImage(); initRacers(selectedCarIdx);
       };
       courseList.appendChild(btn);
     });
 
     const carList = document.getElementById('car-list');
     CAR_SPECS.forEach((spec, i) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
+      const btn = document.createElement('button'); btn.type = 'button';
       btn.className = 'car-btn' + (i === 0 ? ' active' : '');
       btn.innerHTML = `<strong>${spec.name}</strong><small>${spec.desc}</small>`;
-      btn.onclick = () => {
-        selectedCarIdx = i;
-        [...carList.children].forEach((el, j) => el.classList.toggle('active', i === j));
-      };
+      btn.onclick = () => { selectedCarIdx = i; [...carList.children].forEach((el, j) => el.classList.toggle('active', i === j)); };
       carList.appendChild(btn);
     });
 
-    buildCourseWorld(0);
-    applyBgImage();
-    initRacers(0);
+    buildCourseWorld(0); applyBgImage(); initRacers(0);
 
     document.getElementById('start').addEventListener('click', () => {
+      sound.ensureContext();
       initRacers(selectedCarIdx);
       document.getElementById('select').style.display = 'none';
       started = true;
     });
     document.getElementById('menu-btn').addEventListener('click', () => {
       started = false;
+      sound.updateDriving(false, 0, 0, false, false);
       document.getElementById('select').style.display = 'flex';
     });
 
     const input = { steer: 0, throttleBias: 0 };
     const keyState = { up: false, down: false, left: false, right: false };
     let dpadPointerId = null;
-    const dpad = document.getElementById('dpad');
-    const knob = document.getElementById('dpad-knob');
-    const MAX_R = 48;
-
+    const dpad = document.getElementById('dpad'), knob = document.getElementById('dpad-knob'), MAX_R = 48;
     function resetDpad() { dpadPointerId = null; input.steer = 0; input.throttleBias = 0; knob.style.transform = 'translate3d(0,0,0)'; }
-    function softCurve(v, deadZone, exp) {
-      const mag = Math.abs(v);
-      if (mag < deadZone) return 0;
-      return Math.sign(v) * Math.pow((mag - deadZone) / (1 - deadZone), exp);
-    }
+    function softCurve(v, deadZone, exp) { const m = Math.abs(v); return m < deadZone ? 0 : Math.sign(v) * Math.pow((m - deadZone) / (1 - deadZone), exp); }
     function updateDpadFromClient(clientX, clientY) {
       const rect = dpad.getBoundingClientRect();
-      let dx = clientX - (rect.left + rect.width / 2);
-      let dy = clientY - (rect.top + rect.height / 2);
+      let dx = clientX - (rect.left + rect.width / 2), dy = clientY - (rect.top + rect.height / 2);
       const dist = Math.hypot(dx, dy);
       if (dist > MAX_R) { dx = (dx / dist) * MAX_R; dy = (dy / dist) * MAX_R; }
       knob.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
       input.steer = softCurve(dx / MAX_R, 0.24, 1.85);
       input.throttleBias = -softCurve(dy / MAX_R, 0.32, 1.4);
     }
-    dpad.addEventListener('pointerdown', e => { e.preventDefault(); dpadPointerId = e.pointerId; dpad.setPointerCapture?.(e.pointerId); updateDpadFromClient(e.clientX, e.clientY); });
+    dpad.addEventListener('pointerdown', e => { e.preventDefault(); sound.ensureContext(); dpadPointerId = e.pointerId; dpad.setPointerCapture?.(e.pointerId); updateDpadFromClient(e.clientX, e.clientY); });
     dpad.addEventListener('pointermove', e => { if (e.pointerId === dpadPointerId) { e.preventDefault(); updateDpadFromClient(e.clientX, e.clientY); } });
     const endDpad = e => { if (e.pointerId === dpadPointerId) resetDpad(); };
     dpad.addEventListener('pointerup', endDpad); dpad.addEventListener('pointercancel', endDpad); dpad.addEventListener('lostpointercapture', endDpad);
@@ -617,27 +644,17 @@
     addEventListener('blur', clearAllInputs);
     document.addEventListener('visibilitychange', () => { if (document.hidden) clearAllInputs(); });
 
-    function toMapXY(x, z) {
-      return [mapTransform.pad + (x - mapTransform.minX) * mapTransform.scale, mapTransform.pad + (z - mapTransform.minZ) * mapTransform.scale];
-    }
+    function toMapXY(x, z) { return [mapTransform.pad + (x - mapTransform.minX) * mapTransform.scale, mapTransform.pad + (z - mapTransform.minZ) * mapTransform.scale]; }
     function drawMinimap() {
       mapCtx.clearRect(0, 0, mapCanvas.width, mapCanvas.height);
       mapCtx.beginPath();
       roadPts.forEach((p, i) => { const [mx, my] = toMapXY(p.x, p.z); if (i === 0) mapCtx.moveTo(mx, my); else mapCtx.lineTo(mx, my); });
-      mapCtx.closePath();
-      mapCtx.strokeStyle = 'rgba(203, 213, 225, 0.75)'; mapCtx.lineWidth = 9; mapCtx.stroke();
-
-      ramps.forEach(rmp => {
-        const [rx, ry] = toMapXY(rmp.pos.x, rmp.pos.z);
-        mapCtx.fillStyle = '#f59e0b'; mapCtx.beginPath(); mapCtx.arc(rx, ry, 6, 0, Math.PI * 2); mapCtx.fill();
-      });
-      const [sx, sy] = toMapXY(roadPts[0].x, roadPts[0].z);
-      mapCtx.fillStyle = '#22c55e'; mapCtx.fillRect(sx - 5, sy - 5, 10, 10);
-
+      mapCtx.closePath(); mapCtx.strokeStyle = 'rgba(203, 213, 225, 0.75)'; mapCtx.lineWidth = 9; mapCtx.stroke();
+      ramps.forEach(rmp => { const [rx, ry] = toMapXY(rmp.pos.x, rmp.pos.z); mapCtx.fillStyle = '#f59e0b'; mapCtx.beginPath(); mapCtx.arc(rx, ry, 6, 0, Math.PI * 2); mapCtx.fill(); });
+      const [sx, sy] = toMapXY(roadPts[0].x, roadPts[0].z); mapCtx.fillStyle = '#22c55e'; mapCtx.fillRect(sx - 5, sy - 5, 10, 10);
       racers.forEach(r => {
         const [mx, my] = toMapXY(r.pos.x, r.pos.z);
-        mapCtx.beginPath(); mapCtx.arc(mx, my, r.isPlayer ? 8 : 6, 0, Math.PI * 2);
-        mapCtx.fillStyle = r.spec.cssColor; mapCtx.fill();
+        mapCtx.beginPath(); mapCtx.arc(mx, my, r.isPlayer ? 8 : 6, 0, Math.PI * 2); mapCtx.fillStyle = r.spec.cssColor; mapCtx.fill();
         if (r.isPlayer) { mapCtx.lineWidth = 3; mapCtx.strokeStyle = '#ffffff'; mapCtx.stroke(); }
       });
     }
@@ -645,10 +662,7 @@
     function nearestTrackInfo(pos) {
       let bestT = 0, bestD2 = Infinity, bestPt = null;
       for (let i = 0; i < SAMPLES; i++) {
-        const t = i / SAMPLES;
-        const p = curve.getPointAt(t);
-        const dx = pos.x - p.x, dz = pos.z - p.z;
-        const d2 = dx * dx + dz * dz;
+        const t = i / SAMPLES, p = curve.getPointAt(t), dx = pos.x - p.x, dz = pos.z - p.z, d2 = dx * dx + dz * dz;
         if (d2 < bestD2) { bestD2 = d2; bestT = t; bestPt = p; }
       }
       return { t: bestT, dist: Math.sqrt(bestD2), pt: bestPt };
@@ -664,27 +678,21 @@
     }
 
     let last = performance.now(), prevPlayerYaw = racers[0].yaw;
-    const hudPos = document.getElementById('hud-pos');
-    const hudLap = document.getElementById('hud-lap');
-    const hudSpd = document.getElementById('hud-spd');
-    const hudAir = document.getElementById('hud-air');
+    const hudPos = document.getElementById('hud-pos'), hudLap = document.getElementById('hud-lap'), hudSpd = document.getElementById('hud-spd'), hudAir = document.getElementById('hud-air');
 
     function tick(now) {
-      const dt = Math.min(0.05, (now - last) / 1000);
-      last = now;
-
-      const course = COURSE_SPECS[selectedCourseIdx];
-      const player = racers[0];
-      const playerProgress = player.progress;
+      const dt = Math.min(0.05, (now - last) / 1000); last = now;
+      const course = COURSE_SPECS[selectedCourseIdx], player = racers[0], playerProgress = player.progress;
+      let playerSteerMag = 0, playerOffRoad = false;
 
       for (const r of racers) {
-        const info = nearestTrackInfo(r.pos);
-        const onRoad = info.dist <= ROAD_HALF_W;
-        const grounded = r.y <= 0.05 && r.vy <= 0;
-
+        const info = nearestTrackInfo(r.pos), onRoad = info.dist <= ROAD_HALF_W, grounded = r.y <= 0.05 && r.vy <= 0;
         if (r.isPlayer && started) {
           const keySteer = (keyState.left ? -1 : 0) + (keyState.right ? 1 : 0);
           const steerInput = Math.max(-1, Math.min(1, input.steer + keySteer));
+          playerSteerMag = Math.abs(steerInput);
+          playerOffRoad = !course.noOut && !onRoad && grounded;
+
           const spdFactor = Math.min(1, Math.abs(r.speed) / 14);
           r.yaw -= steerInput * r.spec.turn * dt * (0.35 + 0.65 * spdFactor) * (grounded ? 1 : 0.35);
 
@@ -694,20 +702,12 @@
           const targetSpd = r.spec.maxSpd * grip * boostMul * Math.max(0.35, Math.min(1.12, 0.94 + bias * 0.25));
           r.speed += (targetSpd - r.speed) * Math.min(1, dt * (bias < -0.25 ? 3.2 : 1.9));
         } else {
-          const lookT = (info.t + 0.04) % 1;
-          const target = curve.getPointAt(lookT);
-          const tan = curve.getTangentAt(lookT).normalize();
-          const right = new THREE.Vector3(-tan.z, 0, tan.x);
-          target.addScaledVector(right, r.aiTargetOffset);
-
+          const lookT = (info.t + 0.04) % 1, target = curve.getPointAt(lookT), tan = curve.getTangentAt(lookT).normalize();
+          const right = new THREE.Vector3(-tan.z, 0, tan.x); target.addScaledVector(right, r.aiTargetOffset);
           const desiredYaw = Math.atan2(target.x - r.pos.x, target.z - r.pos.z);
-          let diff = desiredYaw - r.yaw;
-          while (diff > Math.PI) diff -= Math.PI * 2;
-          while (diff < -Math.PI) diff += Math.PI * 2;
+          let diff = desiredYaw - r.yaw; while (diff > Math.PI) diff -= Math.PI * 2; while (diff < -Math.PI) diff += Math.PI * 2;
           r.yaw += diff * Math.min(1, dt * (grounded ? 4.5 : 1.2));
-
-          const gap = r.progress - playerProgress;
-          const rubber = gap > 0.16 ? 0.85 : 1.0;
+          const gap = r.progress - playerProgress, rubber = gap > 0.16 ? 0.85 : 1.0;
           const targetSpd = started ? r.spec.maxSpd * r.aiSpeedFactor * rubber * ((course.noOut || onRoad) ? 1 : 0.75) : 0;
           r.speed += (targetSpd - r.speed) * Math.min(1, dt * 2.5);
         }
@@ -717,80 +717,47 @@
         if (grounded && r.rampCooldown <= 0) {
           for (const rmp of ramps) {
             if (r.pos.distanceTo(rmp.pos) < rmp.radius && r.speed > 25) {
-              r.vy = Math.min(28, 12 + r.speed * 0.22);
-              r.airBoost = 1.1;
-              r.rampCooldown = 1.2;
-              break;
+              r.vy = Math.min(28, 12 + r.speed * 0.22); r.airBoost = 1.1; r.rampCooldown = 1.2; break;
             }
           }
         }
-
-        r.y += r.vy * dt;
-        r.vy -= 36 * dt;
-        if (r.y <= 0) { r.y = 0; r.vy = 0; }
-
-        r.pos.x += Math.sin(r.yaw) * r.speed * dt;
-        r.pos.z += Math.cos(r.yaw) * r.speed * dt;
+        r.y += r.vy * dt; r.vy -= 36 * dt; if (r.y <= 0) { r.y = 0; r.vy = 0; }
+        r.pos.x += Math.sin(r.yaw) * r.speed * dt; r.pos.z += Math.cos(r.yaw) * r.speed * dt;
 
         if (course.noOut) {
-          const after = nearestTrackInfo(r.pos);
-          const maxR = ROAD_HALF_W - 2.6;
+          const after = nearestTrackInfo(r.pos), maxR = ROAD_HALF_W - 2.6;
           if (after.dist > maxR && after.pt) {
-            const dx = r.pos.x - after.pt.x, dz = r.pos.z - after.pt.z;
-            const len = Math.hypot(dx, dz) || 1;
-            r.pos.x = after.pt.x + (dx / len) * maxR;
-            r.pos.z = after.pt.z + (dz / len) * maxR;
+            const dx = r.pos.x - after.pt.x, dz = r.pos.z - after.pt.z, len = Math.hypot(dx, dz) || 1;
+            r.pos.x = after.pt.x + (dx / len) * maxR; r.pos.z = after.pt.z + (dz / len) * maxR;
             r.speed *= Math.pow(0.65, dt * 10);
           }
         }
 
-        let dT = info.t - r.lastT;
-        if (dT < -0.5) { dT += 1; r.lap += 1; }
-        if (dT > 0.5) { dT -= 1; r.lap -= 1; }
-        r.lastT = info.t;
-        r.progress = r.lap + info.t;
-
-        r.mesh.position.set(r.pos.x, r.y, r.pos.z);
-        r.mesh.rotation.y = r.yaw;
+        let dT = info.t - r.lastT; if (dT < -0.5) { dT += 1; r.lap += 1; } if (dT > 0.5) { dT -= 1; r.lap -= 1; }
+        r.lastT = info.t; r.progress = r.lap + info.t;
+        r.mesh.position.set(r.pos.x, r.y, r.pos.z); r.mesh.rotation.y = r.yaw;
         r.mesh.rotation.x = r.y > 0.05 ? -Math.max(-0.28, Math.min(0.28, r.vy * 0.015)) : 0;
       }
 
-      const yawDelta = player.yaw - prevPlayerYaw;
-      prevPlayerYaw = player.yaw;
-      updateBgPanorama(yawDelta);
+      sound.updateDriving(started, Math.abs(player.speed) / Math.max(1, player.spec.maxSpd), playerSteerMag, playerOffRoad, player.airBoost > 0);
 
+      const yawDelta = player.yaw - prevPlayerYaw; prevPlayerYaw = player.yaw; updateBgPanorama(yawDelta);
       const backDist = 13.5, camHeight = 6.2 + player.y * 0.35;
-      const desiredCam = new THREE.Vector3(
-        player.pos.x - Math.sin(player.yaw) * backDist,
-        camHeight,
-        player.pos.z - Math.cos(player.yaw) * backDist
-      );
-      camera.position.lerp(desiredCam, Math.min(1, dt * 9));
-      const lookY = isLandscape() ? 2.1 : 3.2;
-      camera.lookAt(
-        player.pos.x + Math.sin(player.yaw) * 14,
-        lookY + player.y * 0.25,
-        player.pos.z + Math.cos(player.yaw) * 14
-      );
+      camera.position.lerp(new THREE.Vector3(player.pos.x - Math.sin(player.yaw) * backDist, camHeight, player.pos.z - Math.cos(player.yaw) * backDist), Math.min(1, dt * 9));
+      camera.lookAt(player.pos.x + Math.sin(player.yaw) * 14, (isLandscape() ? 2.1 : 3.2) + player.y * 0.25, player.pos.z + Math.cos(player.yaw) * 14);
 
       const rank = [...racers].sort((a, b) => b.progress - a.progress).findIndex(r => r.isPlayer) + 1;
-      hudPos.textContent = `POS ${rank}/5`;
-      hudLap.textContent = `LAP ${Math.max(1, Math.min(3, player.lap))}/3`;
+      hudPos.textContent = `POS ${rank}/5`; hudLap.textContent = `LAP ${Math.max(1, Math.min(3, player.lap))}/3`;
       hudSpd.textContent = `${Math.round(Math.abs(player.speed) * 3.1)} km/h`;
       hudAir.textContent = player.y > 0.2 ? 'JUMP!' : (course.noOut ? 'NO-OUT' : (player.airBoost > 0 ? 'BOOST' : ''));
 
-      drawMinimap();
-      renderer.render(scene, camera);
-      requestAnimationFrame(tick);
+      drawMinimap(); renderer.render(scene, camera); requestAnimationFrame(tick);
     }
     requestAnimationFrame(tick);
 
     addEventListener('resize', () => {
-      applyPadLayout();
-      applyBgImage();
-      camera.aspect = innerWidth / innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(innerWidth, innerHeight);
+      applyPadLayout(); applyBgImage();
+      camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight);
     });
   </script>
 </body>
