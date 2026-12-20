@@ -6,18 +6,28 @@
   <title>3D Mini Kart - 5 JDM</title>
   <style>
     html, body {
-      margin: 0; height: 100%; overflow: hidden; background: #141a24;
+      margin: 0; height: 100%; overflow: hidden; background: #0f172a;
       touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
       font-family: system-ui, -apple-system, sans-serif;
     }
-    /* 背面パノラマ写真（旋回に連動して左右ループ） */
-    #bg-wrap { position: fixed; inset: 0; overflow: hidden; z-index: 0; pointer-events: none; }
+    /* 写真は上半分（空・合間帯）のみに限定 */
+    #bg-wrap {
+      position: fixed; left: 0; right: 0; top: 0; height: 52%;
+      overflow: hidden; z-index: 0; pointer-events: none;
+    }
     #bg-strip { display: flex; height: 100%; will-change: transform; }
-    #bg-strip img { height: 100%; width: auto; flex: 0 0 auto; object-fit: cover; }
+    #bg-strip img { height: 100%; width: auto; flex: 0 0 auto; object-fit: cover; object-position: center 35%; }
 
-    /* コースごとの前景マスク（山の合間 / ビルの合間 / 高速は全面） */
-    #fg-mask { position: fixed; inset: 0; z-index: 1; pointer-events: none; transition: opacity 0.25s ease; }
-    #bg-fade { position: fixed; inset: 42% 0 0 0; z-index: 2; pointer-events: none; }
+    /* 完全不透明の前景マスク（山の合間 / ビルの合間 / 高速は上部全面） */
+    #fg-mask {
+      position: fixed; left: 0; right: 0; top: 0; height: 56%;
+      z-index: 1; pointer-events: none;
+    }
+    /* 画面下半分は完全に不透明な地面・コース領域（写真なし） */
+    #ground-cover {
+      position: fixed; left: 0; right: 0; bottom: 0; height: 48%;
+      z-index: 2; pointer-events: none;
+    }
 
     canvas#gl { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 3; display: block; }
 
@@ -27,18 +37,18 @@
     .top-actions { position: fixed; top: 36px; left: 12px; z-index: 6; display: flex; gap: 6px; }
     .mini-btn {
       padding: 5px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.35);
-      background: rgba(0,0,0,0.58); color: #fff; font-size: 11px; font-weight: 700; cursor: pointer;
+      background: rgba(0,0,0,0.65); color: #fff; font-size: 11px; font-weight: 700; cursor: pointer;
     }
 
     #minimap {
       position: fixed; top: 10px; right: 12px; z-index: 5;
       width: 116px; height: 116px; border-radius: 14px;
-      background: rgba(10, 15, 22, 0.72); border: 1px solid rgba(255,255,255,0.28);
+      background: rgba(10, 15, 22, 0.78); border: 1px solid rgba(255,255,255,0.28);
       pointer-events: none;
     }
 
     #select {
-      position: fixed; inset: 0; z-index: 12; background: rgba(10,15,22,0.92);
+      position: fixed; inset: 0; z-index: 12; background: rgba(10,15,22,0.94);
       display: flex; flex-direction: column; align-items: center; justify-content: center;
       gap: 11px; color: #fff; padding: 14px; overflow-y: auto;
     }
@@ -77,7 +87,7 @@
 
     #dpad {
       pointer-events: auto; position: relative; width: 146px; height: 146px;
-      border-radius: 32px; background: rgba(0,0,0,0.45); border: 1px solid rgba(255,255,255,0.3);
+      border-radius: 32px; background: rgba(0,0,0,0.52); border: 1px solid rgba(255,255,255,0.3);
       touch-action: none;
     }
     .dpad-arm { position: absolute; background: rgba(255,255,255,0.16); border-radius: 9px; pointer-events: none; }
@@ -86,7 +96,7 @@
     #dpad-knob {
       position: absolute; left: 50%; top: 50%; width: 50px; height: 50px;
       margin: -25px 0 0 -25px; border-radius: 999px;
-      background: rgba(245, 158, 11, 0.88); border: 2px solid #fef3c7;
+      background: rgba(245, 158, 11, 0.9); border: 2px solid #fef3c7;
       transform: translate3d(0,0,0); pointer-events: none;
     }
     #err { position: fixed; left: 8px; right: 8px; bottom: 8px; z-index: 30; color: #fecaca; background: rgba(127,29,29,0.92); font-size: 11px; padding: 6px 10px; border-radius: 8px; display: none; white-space: pre-wrap; }
@@ -94,8 +104,8 @@
 </head>
 <body>
   <div id="bg-wrap"><div id="bg-strip"></div></div>
-  <svg id="fg-mask" viewBox="0 0 1200 700" preserveAspectRatio="none"></svg>
-  <div id="bg-fade"></div>
+  <svg id="fg-mask" viewBox="0 0 1200 400" preserveAspectRatio="none"></svg>
+  <div id="ground-cover"></div>
   <canvas id="gl"></canvas>
 
   <div class="hud">
@@ -116,7 +126,7 @@
     <div class="section-label">1. コース選択</div>
     <div class="courses" id="course-list"></div>
 
-    <div class="section-label">2. 背景写真（差し込み・旋回連動）</div>
+    <div class="section-label">2. 背景写真（上半分・合間のみに反映）</div>
     <div class="photo-bar">
       <span id="photo-name">デフォルト背景</span>
       <div class="btns">
@@ -169,14 +179,15 @@
       {
         id: 'mountain',
         name: '山サーキット',
-        desc: '山の合間に写真・ジャンプ台あり',
+        desc: '山の合間から写真・ジャンプ台あり',
         noOut: false,
         roadColor: '#334155',
         curbColor: '#ef4444',
-        fogColor: 0x224a2a,
+        fogColor: 0x1b3b23,
         fogDensity: 0.0018,
-        fadeCss: 'linear-gradient(to bottom, rgba(34,74,42,0) 0%, #224a2a 32%, #1a3a21 100%)',
-        bgFilter: 'saturate(1.08) contrast(1.04)',
+        groundCss: 'linear-gradient(to bottom, #1b3b23 0%, #142c1a 100%)',
+        bgHeight: '52%',
+        bgFilter: 'saturate(1.06) contrast(1.04)',
         points: [
           [-260, -180], [-80, -180], [110, -180], [290, -180],
           [385, -110], [355, 10],   [225, 35],   [155, 125],
@@ -188,14 +199,15 @@
       {
         id: 'neon',
         name: '夜のネオン街',
-        desc: 'ビルの合間から写真・夜景',
+        desc: 'ビルの隙間から写真・夜景',
         noOut: false,
         roadColor: '#1e1b4b',
         curbColor: '#ec4899',
-        fogColor: 0x16102c,
+        fogColor: 0x120d24,
         fogDensity: 0.0021,
-        fadeCss: 'linear-gradient(to bottom, rgba(22,16,44,0) 0%, rgba(22,16,44,0.85) 34%, #0f0a1f 100%)',
-        bgFilter: 'brightness(0.72) contrast(1.22) saturate(1.3)',
+        groundCss: 'linear-gradient(to bottom, #120d24 0%, #0b0717 100%)',
+        bgHeight: '50%',
+        bgFilter: 'brightness(0.75) contrast(1.2) saturate(1.25)',
         points: [
           [-240, -160], [-40, -160], [160, -160], [310, -120],
           [260, -10],  [130, 40],   [210, 150],  [80, 250],
@@ -206,14 +218,15 @@
       {
         id: 'highway',
         name: '高速道路',
-        desc: '全面に写真・コースアウト不可',
+        desc: '上部全面に写真・コースアウト不可',
         noOut: true,
         roadColor: '#27303f',
         curbColor: '#f59e0b',
-        fogColor: 0x1e293b,
-        fogDensity: 0.0011,
-        fadeCss: 'linear-gradient(to bottom, rgba(30,41,59,0) 0%, rgba(30,41,59,0.22) 60%, rgba(15,23,42,0.55) 100%)',
-        bgFilter: 'brightness(1.02) contrast(1.06)',
+        fogColor: 0x182232,
+        fogDensity: 0.0012,
+        groundCss: 'linear-gradient(to bottom, #1e293b 0%, #0f172a 100%)',
+        bgHeight: '56%',
+        bgFilter: 'brightness(1.0) contrast(1.05)',
         points: [
           [-420, -210], [-140, -210], [140, -210], [420, -210],
           [530, -135],  [530, 15],    [420, 130],  [140, 170],
@@ -234,7 +247,6 @@
     addEventListener('contextmenu', e => e.preventDefault());
     addEventListener('selectstart', e => e.preventDefault());
 
-    // 縦・横パッド配置
     const padConfig = {
       portrait: localStorage.getItem('poke_cart_pad_portrait') || 'left',
       landscape: localStorage.getItem('poke_cart_pad_landscape') || 'right',
@@ -265,28 +277,21 @@
     };
     applyPadLayout();
 
-    // 背景写真差し込み（ループ用に2枚並べる）
+    const bgWrap = document.getElementById('bg-wrap');
     const strip = document.getElementById('bg-strip');
     function buildFallbackPanorama(courseId) {
       const c = document.createElement('canvas');
-      c.width = 1600; c.height = 520;
+      c.width = 1600; c.height = 420;
       const g = c.getContext('2d');
-      const sky = g.createLinearGradient(0, 0, 0, 520);
+      const sky = g.createLinearGradient(0, 0, 0, 420);
       if (courseId === 'neon') {
         sky.addColorStop(0, '#090d1e'); sky.addColorStop(0.55, '#4c1d95'); sky.addColorStop(1, '#db2777');
       } else if (courseId === 'highway') {
-        sky.addColorStop(0, '#0284c7'); sky.addColorStop(0.55, '#fb923c'); sky.addColorStop(1, '#fef08a');
+        sky.addColorStop(0, '#0284c7'); sky.addColorStop(0.6, '#fb923c'); sky.addColorStop(1, '#fef08a');
       } else {
-        sky.addColorStop(0, '#38bdf8'); sky.addColorStop(0.65, '#bae6fd'); sky.addColorStop(1, '#dcfce7');
+        sky.addColorStop(0, '#38bdf8'); sky.addColorStop(0.68, '#bae6fd'); sky.addColorStop(1, '#e0f2fe');
       }
-      g.fillStyle = sky; g.fillRect(0, 0, 1600, 520);
-      g.fillStyle = courseId === 'neon' ? '#312e81' : '#475569';
-      g.beginPath(); g.moveTo(0, 520);
-      for (let x = 0; x <= 1600; x += 80) {
-        const h = 210 + Math.sin(x * 0.012) * 65 + Math.cos(x * 0.031) * 32;
-        g.lineTo(x, h);
-      }
-      g.lineTo(1600, 520); g.closePath(); g.fill();
+      g.fillStyle = sky; g.fillRect(0, 0, 1600, 420);
       return c.toDataURL('image/png');
     }
     const imgA = new Image(), imgB = new Image();
@@ -310,35 +315,33 @@
       applyBgImage();
     });
 
-    // コース別前景マスク描画（山の合間 / ビルの合間 / 高速は全面）
+    // 完全不透明の前景マスク（山の合間・ビルの隙間からだけ写真が覗く）
     const fgMask = document.getElementById('fg-mask');
     function renderCourseMask(courseId) {
       if (courseId === 'mountain') {
+        fgMask.style.display = 'block';
         fgMask.innerHTML = `
-          <path d="M0,700 L0,330 L150,255 L310,340 L520,235 L730,335 L960,245 L1200,345 L1200,700 Z" fill="rgba(22,48,29,0.72)"/>
-          <path d="M0,700 L0,395 L220,335 L440,410 L690,340 L940,405 L1200,355 L1200,700 Z" fill="rgba(16,38,23,0.92)"/>
+          <path d="M0,400 L0,235 L150,150 L310,245 L520,130 L730,240 L960,145 L1200,250 L1200,400 Z" fill="#142c1a"/>
+          <path d="M0,400 L0,305 L230,255 L450,320 L700,255 L950,320 L1200,265 L1200,400 Z" fill="#0e2013"/>
         `;
       } else if (courseId === 'neon') {
-        // ビル群の隙間（窓・谷間）から写真が透けるシルエット
+        fgMask.style.display = 'block';
         fgMask.innerHTML = `
-          <rect x="0" y="120" width="130" height="580" fill="rgba(12,10,28,0.88)"/>
-          <rect x="175" y="210" width="120" height="490" fill="rgba(15,12,34,0.82)"/>
-          <rect x="345" y="95" width="150" height="605" fill="rgba(12,10,28,0.90)"/>
-          <rect x="550" y="235" width="125" height="465" fill="rgba(15,12,34,0.80)"/>
-          <rect x="720" y="110" width="155" height="590" fill="rgba(12,10,28,0.88)"/>
-          <rect x="930" y="195" width="120" height="505" fill="rgba(15,12,34,0.84)"/>
-          <rect x="1085" y="135" width="115" height="565" fill="rgba(12,10,28,0.90)"/>
+          <rect x="0" y="95" width="135" height="305" fill="#0d091b"/>
+          <rect x="195" y="165" width="110" height="235" fill="#120d24"/>
+          <rect x="365" y="75" width="145" height="325" fill="#0d091b"/>
+          <rect x="570" y="185" width="115" height="215" fill="#120d24"/>
+          <rect x="745" y="85" width="150" height="315" fill="#0d091b"/>
+          <rect x="955" y="155" width="110" height="245" fill="#120d24"/>
+          <rect x="1100" y="105" width="100" height="295" fill="#0d091b"/>
         `;
       } else {
-        // 高速道路：全面に写真を見せるため、左右端のガードレール枠のみ
-        fgMask.innerHTML = `
-          <rect x="0" y="0" width="36" height="700" fill="rgba(15,23,42,0.45)"/>
-          <rect x="1164" y="0" width="36" height="700" fill="rgba(15,23,42,0.45)"/>
-        `;
+        // 高速道路は上部全面に写真を見せるためマスクなし
+        fgMask.style.display = 'none';
+        fgMask.innerHTML = '';
       }
     }
 
-    // Three.js
     const canvas = document.getElementById('gl');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -372,8 +375,9 @@
       const spec = COURSE_SPECS[selectedCourseIdx];
       const src = customPhotoUrl || buildFallbackPanorama(spec.id);
       imgA.src = imgB.src = src;
+      bgWrap.style.height = spec.bgHeight;
       strip.style.filter = spec.bgFilter;
-      document.getElementById('bg-fade').style.background = spec.fadeCss;
+      document.getElementById('ground-cover').style.background = spec.groundCss;
       renderCourseMask(spec.id);
     }
 
@@ -387,7 +391,6 @@
       const pts = spec.points.map(([x, z]) => new THREE.Vector3(x, 0, z));
       curve = new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.42);
 
-      // 路面メッシュ
       const positions = [], uvs = [], indices = [];
       for (let i = 0; i <= SAMPLES; i++) {
         const t = i / SAMPLES;
@@ -419,9 +422,8 @@
       tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
       worldGroup.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.82 })));
 
-      // 高速道路は左右ガードレール壁を表示
       if (spec.noOut) {
-        const wallMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.45, roughness: 0.4 });
+        const wallMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.45 });
         for (let i = 0; i < SAMPLES; i += 3) {
           const t = i / SAMPLES;
           const p = curve.getPointAt(t);
@@ -438,7 +440,6 @@
         }
       }
 
-      // ジャンプ台（BoxGeometry傾斜ランプ）
       ramps = spec.ramps.map(t => {
         const pos = curve.getPointAt(t);
         const tan = curve.getTangentAt(t).normalize();
@@ -457,7 +458,6 @@
         return { t, pos, yaw, radius: 17 };
       });
 
-      // ミニマップ座標更新
       roadPts = curve.getSpacedPoints(220);
       let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
       roadPts.forEach(p => { if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x; if (p.z < minZ) minZ = p.z; if (p.z > maxZ) maxZ = p.z; });
@@ -517,7 +517,6 @@
       });
     }
 
-    // 選択UI生成
     const courseList = document.getElementById('course-list');
     COURSE_SPECS.forEach((c, i) => {
       const btn = document.createElement('button');
@@ -561,7 +560,6 @@
       document.getElementById('select').style.display = 'flex';
     });
 
-    // 十字キー入力
     const input = { steer: 0, throttleBias: 0 };
     const keyState = { up: false, down: false, left: false, right: false };
     let dpadPointerId = null;
@@ -713,7 +711,6 @@
         r.pos.x += Math.sin(r.yaw) * r.speed * dt;
         r.pos.z += Math.cos(r.yaw) * r.speed * dt;
 
-        // 高速道路：コースアウト不可（壁で押し戻し）
         if (course.noOut) {
           const after = nearestTrackInfo(r.pos);
           const maxR = ROAD_HALF_W - 2.6;
