@@ -5,20 +5,29 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
   <title>3D Mini Kart - 5 JDM</title>
   <style>
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #141a24; touch-action: none; font-family: system-ui, sans-serif; }
-    /* 背面パノラマ背景（旋回に連動して左右ループ） */
+    html, body {
+      margin: 0; height: 100%; overflow: hidden; background: #141a24;
+      touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
     #bg-wrap { position: fixed; inset: 0 0 38% 0; overflow: hidden; z-index: 0; pointer-events: none; }
     #bg-strip { display: flex; height: 100%; will-change: transform; }
-    #bg-strip img { height: 100%; width: auto; flex: 0 0 auto; object-fit: cover; filter: saturate(1.08) contrast(1.04); }
+    #bg-strip img { height: 100%; width: auto; flex: 0 0 auto; object-fit: cover; }
     #bg-fade { position: fixed; inset: 36% 0 0 0; background: linear-gradient(to bottom, rgba(34,74,42,0) 0%, #224a2a 32%, #1a3a21 100%); z-index: 1; pointer-events: none; }
-    /* Three.js 透過キャンバス */
     canvas#gl { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 2; display: block; }
 
-    .hud { position: fixed; top: 10px; left: 12px; z-index: 4; color: #fff; font-size: 13px; font-weight: 700; text-shadow: 0 2px 6px #000a; }
+    .hud { position: fixed; top: 10px; left: 12px; z-index: 4; color: #fff; font-size: 13px; font-weight: 700; text-shadow: 0 2px 6px #000a; pointer-events: none; }
     .hud span { display: inline-block; margin-right: 10px; }
 
-    /* 車種選択オーバーレイ */
-    #select { position: fixed; inset: 0; z-index: 10; background: rgba(10,15,22,0.86); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: #fff; padding: 16px; }
+    /* ミニマップ（サーキット全体＋各車ドット） */
+    #minimap {
+      position: fixed; top: 10px; right: 12px; z-index: 4;
+      width: 126px; height: 126px; border-radius: 14px;
+      background: rgba(10, 15, 22, 0.72); border: 1px solid rgba(255,255,255,0.28);
+      pointer-events: none;
+    }
+
+    #select { position: fixed; inset: 0; z-index: 10; background: rgba(10,15,22,0.88); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: #fff; padding: 16px; }
     #select h1 { margin: 0; font-size: 20px; }
     .cars { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; width: min(640px, 100%); }
     .car-btn { background: #1f2937; border: 2px solid #475569; border-radius: 12px; color: #fff; padding: 10px; cursor: pointer; text-align: left; }
@@ -27,10 +36,16 @@
     .car-btn small { color: #cbd5e1; font-size: 11px; }
     #start { padding: 10px 28px; border-radius: 999px; border: 0; background: #f59e0b; color: #111; font-weight: 800; font-size: 15px; cursor: pointer; }
 
-    /* スマホ＆PC共通タッチUI（左:左右、右:GO/BRK） */
     .pads { position: fixed; inset: auto 12px 14px 12px; z-index: 5; display: flex; justify-content: space-between; pointer-events: none; }
     .pads .g { display: flex; gap: 10px; }
-    .pads button { pointer-events: auto; width: 62px; height: 62px; border-radius: 14px; border: 1px solid #fff5; background: rgba(0,0,0,0.48); color: #fff; font-weight: 700; font-size: 16px; }
+    .pads button {
+      pointer-events: auto; width: 64px; height: 64px; border-radius: 14px;
+      border: 1px solid #fff5; background: rgba(0,0,0,0.55); color: #fff;
+      font-weight: 700; font-size: 15px; display: grid; place-items: center;
+      touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    }
+    .pads button.pressed { background: rgba(245, 158, 11, 0.78); border-color: #fde68a; transform: scale(0.96); }
+    .pads svg { width: 24px; height: 24px; fill: currentColor; pointer-events: none; }
   </style>
 </head>
 <body>
@@ -44,6 +59,7 @@
     <span id="hud-spd">0 km/h</span>
     <span id="hud-off"></span>
   </div>
+  <canvas id="minimap" width="252" height="252"></canvas>
 
   <div id="select">
     <h1>マシン選択（矢印/WASD・タッチ対応）</h1>
@@ -53,12 +69,16 @@
 
   <div class="pads">
     <div class="g">
-      <button id="btn-l">◀</button>
-      <button id="btn-r">▶</button>
+      <button id="btn-l" type="button" aria-label="左">
+        <svg viewBox="0 0 24 24"><path d="M15 5l-8 7 8 7V5z"/></svg>
+      </button>
+      <button id="btn-r" type="button" aria-label="右">
+        <svg viewBox="0 0 24 24"><path d="M9 5l8 7-8 7V5z"/></svg>
+      </button>
     </div>
     <div class="g">
-      <button id="btn-b">BRK</button>
-      <button id="btn-a">GO</button>
+      <button id="btn-b" type="button">BRK</button>
+      <button id="btn-a" type="button">GO</button>
     </div>
   </div>
 
@@ -68,18 +88,21 @@
   <script type="module">
     import * as THREE from 'three';
 
-    // 自前の横長写真を使う場合は './bg.jpg' に変更（GitHub Pages同一オリジン推奨）
     const BG_URL = '';
 
     const CAR_SPECS = [
-      { id: 'evo',     name: 'ランエボ風',   desc: '加速・安定', color: 0xf8fafc, stripe: 0xdc2626, wing: 1.35, maxSpd: 56, accel: 48, turn: 2.35, offGrip: 0.65 },
-      { id: 'supra',   name: 'スープラ風',   desc: '最高速特化', color: 0xe11d48, stripe: 0x111827, wing: 1.15, maxSpd: 63, accel: 42, turn: 2.05, offGrip: 0.50 },
-      { id: 'gtr',     name: 'GT-R風',       desc: '万能バランス', color: 0x2563eb, stripe: 0xe2e8f0, wing: 1.20, maxSpd: 60, accel: 46, turn: 2.18, offGrip: 0.60 },
-      { id: 'rx7',     name: 'RX-7風',       desc: '旋回最速',   color: 0xfacc15, stripe: 0x111827, wing: 0.95, maxSpd: 58, accel: 45, turn: 2.55, offGrip: 0.55 },
-      { id: 'impreza', name: 'インプレッサ風', desc: 'ダート耐性', color: 0x0284c7, stripe: 0xfbbf24, wing: 1.35, maxSpd: 57, accel: 47, turn: 2.28, offGrip: 0.82 },
+      { id: 'evo',     name: 'ランエボ風',   desc: '加速・安定', color: 0xf8fafc, cssColor: '#f8fafc', stripe: 0xdc2626, wing: 1.35, maxSpd: 56, accel: 48, turn: 2.35, offGrip: 0.65 },
+      { id: 'supra',   name: 'スープラ風',   desc: '最高速特化', color: 0xe11d48, cssColor: '#fb7185', stripe: 0x111827, wing: 1.15, maxSpd: 63, accel: 42, turn: 2.05, offGrip: 0.50 },
+      { id: 'gtr',     name: 'GT-R風',       desc: '万能バランス', color: 0x2563eb, cssColor: '#60a5fa', stripe: 0xe2e8f0, wing: 1.20, maxSpd: 60, accel: 46, turn: 2.18, offGrip: 0.60 },
+      { id: 'rx7',     name: 'RX-7風',       desc: '旋回最速',   color: 0xfacc15, cssColor: '#facc15', stripe: 0x111827, wing: 0.95, maxSpd: 58, accel: 45, turn: 2.55, offGrip: 0.55 },
+      { id: 'impreza', name: 'インプレッサ風', desc: 'ダート耐性', color: 0x0284c7, cssColor: '#38bdf8', stripe: 0xfbbf24, wing: 1.35, maxSpd: 57, accel: 47, turn: 2.28, offGrip: 0.82 },
     ];
 
-    // 背景パノラマ生成（ループ用に2枚並べる）
+    // iOS長押しメニュー・選択抑止
+    addEventListener('contextmenu', e => e.preventDefault());
+    addEventListener('selectstart', e => e.preventDefault());
+
+    // 背景パノラマ
     const strip = document.getElementById('bg-strip');
     function buildFallbackPanorama() {
       const c = document.createElement('canvas');
@@ -88,7 +111,6 @@
       const sky = g.createLinearGradient(0, 0, 0, 420);
       sky.addColorStop(0, '#38bdf8'); sky.addColorStop(0.65, '#bae6fd'); sky.addColorStop(1, '#dcfce7');
       g.fillStyle = sky; g.fillRect(0, 0, 1600, 420);
-      // 遠景の山並み
       g.fillStyle = '#475569';
       g.beginPath(); g.moveTo(0, 420);
       for (let x = 0; x <= 1600; x += 80) {
@@ -108,6 +130,7 @@
     const carList = document.getElementById('car-list');
     CAR_SPECS.forEach((spec, i) => {
       const btn = document.createElement('button');
+      btn.type = 'button';
       btn.className = 'car-btn' + (i === 0 ? ' active' : '');
       btn.innerHTML = `<strong>${spec.name}</strong><small>${spec.desc}</small>`;
       btn.onclick = () => {
@@ -132,7 +155,7 @@
     dirLight.position.set(120, 220, 90);
     scene.add(dirLight);
 
-    // 右左バラつきコーナーの周回コース（閉曲線）
+    // 右左バラつきコーナーの周回コース
     const CONTROL_POINTS = [
       [0, 0], [120, -10], [220, 75], [190, 200], [70, 230],
       [-20, 150], [-140, 195], [-250, 110], [-210, -30], [-95, -65]
@@ -142,7 +165,6 @@
     const ROAD_HALF_W = 24;
     const SAMPLES = 220;
 
-    // コースメッシュ生成
     function buildRoadMesh() {
       const positions = [], uvs = [], indices = [];
       for (let i = 0; i <= SAMPLES; i++) {
@@ -174,13 +196,10 @@
       const tex = new THREE.CanvasTexture(texCanvas);
       tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
 
-      const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85 });
-      const mesh = new THREE.Mesh(geo, mat);
-      scene.add(mesh);
+      scene.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85 })));
     }
     buildRoadMesh();
 
-    // デフォルメ5車種メッシュ生成（後ろ姿の個性を強調）
     function createCarMesh(spec) {
       const root = new THREE.Group();
       const bodyMat = new THREE.MeshStandardMaterial({ color: spec.color, roughness: 0.35, metalness: 0.25 });
@@ -188,49 +207,37 @@
       const darkMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.8 });
 
       const chassis = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.4, 7.6), bodyMat);
-      chassis.position.y = 1.1;
-      root.add(chassis);
+      chassis.position.y = 1.1; root.add(chassis);
 
       const cabin = new THREE.Mesh(new THREE.BoxGeometry(3.5, 1.1, 3.6), darkMat);
-      cabin.position.set(0, 2.2, -0.3);
-      root.add(cabin);
+      cabin.position.set(0, 2.2, -0.3); root.add(cabin);
 
       const hoodStripe = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.15, 3.2), stripeMat);
-      hoodStripe.position.set(0, 1.85, 1.9);
-      root.add(hoodStripe);
+      hoodStripe.position.set(0, 1.85, 1.9); root.add(hoodStripe);
 
-      // リアウイング
       const wing = new THREE.Mesh(new THREE.BoxGeometry(4.8 * spec.wing, 0.35, 1.1), darkMat);
-      wing.position.set(0, 2.55, -3.5);
-      root.add(wing);
+      wing.position.set(0, 2.55, -3.5); root.add(wing);
 
-      // テールランプ
       const tailMat = new THREE.MeshBasicMaterial({ color: 0xff2a4b });
       const tailL = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.35, 0.2), tailMat);
       const tailR = tailL.clone();
-      tailL.position.set(-1.3, 1.25, -3.82);
-      tailR.position.set(1.3, 1.25, -3.82);
+      tailL.position.set(-1.3, 1.25, -3.82); tailR.position.set(1.3, 1.25, -3.82);
       root.add(tailL, tailR);
 
-      // タイヤ4本
       const wheelGeo = new THREE.CylinderGeometry(0.85, 0.85, 0.7, 12);
       wheelGeo.rotateZ(Math.PI / 2);
       [[-2.2, 0.85, 2.3], [2.2, 0.85, 2.3], [-2.2, 0.85, -2.3], [2.2, 0.85, -2.3]].forEach(([x, y, z]) => {
-        const w = new THREE.Mesh(wheelGeo, darkMat);
-        w.position.set(x, y, z);
-        root.add(w);
+        const w = new THREE.Mesh(wheelGeo, darkMat); w.position.set(x, y, z); root.add(w);
       });
       return root;
     }
 
-    // レーサー生成（プレイヤー＋残り4台AI）
     const racers = [];
     let started = false;
 
     function initRacers(playerSpecIdx) {
       racers.forEach(r => scene.remove(r.mesh));
       racers.length = 0;
-
       const order = [playerSpecIdx, ...CAR_SPECS.map((_, i) => i).filter(i => i !== playerSpecIdx)];
       order.forEach((specIdx, idx) => {
         const spec = CAR_SPECS[specIdx];
@@ -241,17 +248,9 @@
         const tan = curve.getTangentAt(t).normalize();
         const yaw = Math.atan2(tan.x, tan.z);
         racers.push({
-          isPlayer: idx === 0,
-          spec,
-          mesh,
-          pos: p.clone(),
-          yaw,
-          speed: 0,
-          lap: 1,
-          lastT: t,
-          progress: idx === 0 ? 0 : -idx * 0.015,
-          aiTargetOffset: (idx - 2) * 5.5,
-          aiSpeedFactor: 0.86 + idx * 0.035,
+          isPlayer: idx === 0, spec, mesh, pos: p.clone(), yaw, speed: 0,
+          lap: 1, lastT: t, progress: idx === 0 ? 0 : -idx * 0.015,
+          aiTargetOffset: (idx - 2) * 5.5, aiSpeedFactor: 0.86 + idx * 0.035,
         });
       });
     }
@@ -263,21 +262,97 @@
       started = true;
     };
 
-    // 入力（PC + タッチ）
+    // 入力（PointerCapture＋全解除でiOSの張り付き防止）
     const input = { up: false, down: false, left: false, right: false };
+    const activePointers = new Map();
     const kMap = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right' };
+
+    function syncInputFromPointers() {
+      input.left = input.right = input.up = input.down = false;
+      for (const prop of activePointers.values()) input[prop] = true;
+    }
+    function clearAllInputs() {
+      activePointers.clear();
+      input.left = input.right = input.up = input.down = false;
+      document.querySelectorAll('.pads button').forEach(b => b.classList.remove('pressed'));
+    }
+
+    function bindPad(id, prop) {
+      const el = document.getElementById(id);
+      el.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        el.setPointerCapture?.(e.pointerId);
+        activePointers.set(e.pointerId, prop);
+        el.classList.add('pressed');
+        syncInputFromPointers();
+      });
+      const release = e => {
+        if (!activePointers.has(e.pointerId)) return;
+        activePointers.delete(e.pointerId);
+        el.classList.remove('pressed');
+        syncInputFromPointers();
+      };
+      el.addEventListener('pointerup', release);
+      el.addEventListener('pointercancel', release);
+      el.addEventListener('lostpointercapture', release);
+    }
+    bindPad('btn-l', 'left'); bindPad('btn-r', 'right'); bindPad('btn-a', 'up'); bindPad('btn-b', 'down');
+
     addEventListener('keydown', e => { if (kMap[e.code]) { input[kMap[e.code]] = true; e.preventDefault(); } });
     addEventListener('keyup', e => { if (kMap[e.code]) input[kMap[e.code]] = false; });
-    function bind(id, k) {
-      const el = document.getElementById(id);
-      const on = e => { e.preventDefault(); input[k] = true; };
-      const off = e => { e.preventDefault(); input[k] = false; };
-      el.addEventListener('pointerdown', on); el.addEventListener('pointerup', off);
-      el.addEventListener('pointercancel', off); el.addEventListener('pointerleave', off);
-    }
-    bind('btn-l', 'left'); bind('btn-r', 'right'); bind('btn-a', 'up'); bind('btn-b', 'down');
+    addEventListener('blur', clearAllInputs);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) clearAllInputs(); });
 
-    // コース上の最近傍点とオフセット
+    // ミニマップ事前計算（コース輪郭）
+    const mapCanvas = document.getElementById('minimap');
+    const mapCtx = mapCanvas.getContext('2d');
+    const roadPts = curve.getSpacedPoints(160);
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    roadPts.forEach(p => {
+      if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+      if (p.z < minZ) minZ = p.z; if (p.z > maxZ) maxZ = p.z;
+    });
+    const padMap = 28;
+    const scaleMap = Math.min((mapCanvas.width - padMap * 2) / (maxX - minX), (mapCanvas.height - padMap * 2) / (maxZ - minZ));
+    function toMapXY(x, z) {
+      return [
+        padMap + (x - minX) * scaleMap,
+        padMap + (z - minZ) * scaleMap,
+      ];
+    }
+
+    function drawMinimap() {
+      mapCtx.clearRect(0, 0, mapCanvas.width, mapCanvas.height);
+      mapCtx.beginPath();
+      roadPts.forEach((p, i) => {
+        const [mx, my] = toMapXY(p.x, p.z);
+        if (i === 0) mapCtx.moveTo(mx, my); else mapCtx.lineTo(mx, my);
+      });
+      mapCtx.closePath();
+      mapCtx.strokeStyle = 'rgba(203, 213, 225, 0.75)';
+      mapCtx.lineWidth = 10;
+      mapCtx.stroke();
+
+      // スタート位置マーク
+      const [sx, sy] = toMapXY(roadPts[0].x, roadPts[0].z);
+      mapCtx.fillStyle = '#22c55e';
+      mapCtx.fillRect(sx - 5, sy - 5, 10, 10);
+
+      // 各車の現在地
+      racers.forEach(r => {
+        const [mx, my] = toMapXY(r.pos.x, r.pos.z);
+        mapCtx.beginPath();
+        mapCtx.arc(mx, my, r.isPlayer ? 8 : 6, 0, Math.PI * 2);
+        mapCtx.fillStyle = r.spec.cssColor;
+        mapCtx.fill();
+        if (r.isPlayer) {
+          mapCtx.lineWidth = 3;
+          mapCtx.strokeStyle = '#ffffff';
+          mapCtx.stroke();
+        }
+      });
+    }
+
     function nearestTrackInfo(pos) {
       let bestT = 0, bestD2 = Infinity;
       for (let i = 0; i < SAMPLES; i++) {
@@ -290,12 +365,10 @@
       return { t: bestT, dist: Math.sqrt(bestD2) };
     }
 
-    // 背景パノラマの旋回連動スライド
     let bgScrollX = 0;
-    function updateBgPanorama(yawDelta, dt) {
+    function updateBgPanorama(yawDelta) {
       const w = imgA.clientWidth || innerWidth;
       if (w <= 0) return;
-      // 右旋回(yawDelta < 0 in Three Y-up)で背景を左へ流す
       bgScrollX = (bgScrollX + yawDelta * w * 0.45) % w;
       if (bgScrollX > 0) bgScrollX -= w;
       strip.style.transform = `translate3d(${bgScrollX}px, 0, 0)`;
@@ -348,7 +421,6 @@
         r.pos.x += Math.sin(r.yaw) * r.speed * dt;
         r.pos.z += Math.cos(r.yaw) * r.speed * dt;
 
-        // 周回＆進捗計算
         let dT = info.t - r.lastT;
         if (dT < -0.5) { dT += 1; r.lap += 1; }
         if (dT > 0.5) { dT -= 1; r.lap -= 1; }
@@ -362,9 +434,8 @@
       const player = racers[0];
       const yawDelta = player.yaw - prevPlayerYaw;
       prevPlayerYaw = player.yaw;
-      updateBgPanorama(yawDelta, dt);
+      updateBgPanorama(yawDelta);
 
-      // マリカー視点カメラ（車の後ろ・少し上から追従）
       const backDist = 13.5, camHeight = 6.2;
       const desiredCam = new THREE.Vector3(
         player.pos.x - Math.sin(player.yaw) * backDist,
@@ -378,12 +449,12 @@
         player.pos.z + Math.cos(player.yaw) * 14
       );
 
-      // HUD更新
       const rank = [...racers].sort((a, b) => b.progress - a.progress).findIndex(r => r.isPlayer) + 1;
       hudPos.textContent = `POS ${rank}/5`;
       hudLap.textContent = `LAP ${Math.max(1, Math.min(3, player.lap))}/3`;
       hudSpd.textContent = `${Math.round(Math.abs(player.speed) * 3.1)} km/h`;
 
+      drawMinimap();
       renderer.render(scene, camera);
       requestAnimationFrame(tick);
     }
