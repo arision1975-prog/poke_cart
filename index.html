@@ -19,7 +19,6 @@
     .hud { position: fixed; top: 10px; left: 12px; z-index: 4; color: #fff; font-size: 13px; font-weight: 700; text-shadow: 0 2px 6px #000a; pointer-events: none; }
     .hud span { display: inline-block; margin-right: 10px; }
 
-    /* ミニマップ（サーキット全体＋各車ドット） */
     #minimap {
       position: fixed; top: 10px; right: 12px; z-index: 4;
       width: 126px; height: 126px; border-radius: 14px;
@@ -36,16 +35,35 @@
     .car-btn small { color: #cbd5e1; font-size: 11px; }
     #start { padding: 10px 28px; border-radius: 999px; border: 0; background: #f59e0b; color: #111; font-weight: 800; font-size: 15px; cursor: pointer; }
 
-    .pads { position: fixed; inset: auto 12px 14px 12px; z-index: 5; display: flex; justify-content: space-between; pointer-events: none; }
-    .pads .g { display: flex; gap: 10px; }
-    .pads button {
+    .controls { position: fixed; inset: auto 12px 14px 12px; z-index: 5; display: flex; justify-content: space-between; align-items: flex-end; pointer-events: none; }
+
+    /* 左下：スライド対応の十字キー */
+    #dpad {
+      pointer-events: auto; position: relative; width: 136px; height: 136px;
+      border-radius: 28px; background: rgba(0,0,0,0.42); border: 1px solid rgba(255,255,255,0.28);
+      touch-action: none;
+    }
+    .dpad-arm {
+      position: absolute; background: rgba(255,255,255,0.14); border-radius: 8px;
+      pointer-events: none;
+    }
+    .dpad-h { left: 10px; right: 10px; top: 48px; height: 40px; }
+    .dpad-v { top: 10px; bottom: 10px; left: 48px; width: 40px; }
+    #dpad-knob {
+      position: absolute; left: 50%; top: 50%; width: 48px; height: 48px;
+      margin: -24px 0 0 -24px; border-radius: 999px;
+      background: rgba(245, 158, 11, 0.85); border: 2px solid #fef3c7;
+      transform: translate3d(0,0,0); pointer-events: none;
+    }
+
+    /* 右下：GO / BRK */
+    .action-btns { display: flex; gap: 10px; pointer-events: none; }
+    .action-btns button {
       pointer-events: auto; width: 64px; height: 64px; border-radius: 14px;
       border: 1px solid #fff5; background: rgba(0,0,0,0.55); color: #fff;
-      font-weight: 700; font-size: 15px; display: grid; place-items: center;
-      touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+      font-weight: 700; font-size: 15px; touch-action: none;
     }
-    .pads button.pressed { background: rgba(245, 158, 11, 0.78); border-color: #fde68a; transform: scale(0.96); }
-    .pads svg { width: 24px; height: 24px; fill: currentColor; pointer-events: none; }
+    .action-btns button.pressed { background: rgba(245, 158, 11, 0.78); border-color: #fde68a; }
   </style>
 </head>
 <body>
@@ -62,21 +80,18 @@
   <canvas id="minimap" width="252" height="252"></canvas>
 
   <div id="select">
-    <h1>マシン選択（矢印/WASD・タッチ対応）</h1>
+    <h1>マシン選択（矢印/WASD・十字スライド対応）</h1>
     <div class="cars" id="car-list"></div>
-    <button id="start">スタート</button>
+    <button id="start" type="button">スタート</button>
   </div>
 
-  <div class="pads">
-    <div class="g">
-      <button id="btn-l" type="button" aria-label="左">
-        <svg viewBox="0 0 24 24"><path d="M15 5l-8 7 8 7V5z"/></svg>
-      </button>
-      <button id="btn-r" type="button" aria-label="右">
-        <svg viewBox="0 0 24 24"><path d="M9 5l8 7-8 7V5z"/></svg>
-      </button>
+  <div class="controls">
+    <div id="dpad" aria-label="十字スライドパッド">
+      <div class="dpad-arm dpad-h"></div>
+      <div class="dpad-arm dpad-v"></div>
+      <div id="dpad-knob"></div>
     </div>
-    <div class="g">
+    <div class="action-btns">
       <button id="btn-b" type="button">BRK</button>
       <button id="btn-a" type="button">GO</button>
     </div>
@@ -91,14 +106,13 @@
     const BG_URL = '';
 
     const CAR_SPECS = [
-      { id: 'evo',     name: 'ランエボ風',   desc: '加速・安定', color: 0xf8fafc, cssColor: '#f8fafc', stripe: 0xdc2626, wing: 1.35, maxSpd: 56, accel: 48, turn: 2.35, offGrip: 0.65 },
-      { id: 'supra',   name: 'スープラ風',   desc: '最高速特化', color: 0xe11d48, cssColor: '#fb7185', stripe: 0x111827, wing: 1.15, maxSpd: 63, accel: 42, turn: 2.05, offGrip: 0.50 },
-      { id: 'gtr',     name: 'GT-R風',       desc: '万能バランス', color: 0x2563eb, cssColor: '#60a5fa', stripe: 0xe2e8f0, wing: 1.20, maxSpd: 60, accel: 46, turn: 2.18, offGrip: 0.60 },
-      { id: 'rx7',     name: 'RX-7風',       desc: '旋回最速',   color: 0xfacc15, cssColor: '#facc15', stripe: 0x111827, wing: 0.95, maxSpd: 58, accel: 45, turn: 2.55, offGrip: 0.55 },
-      { id: 'impreza', name: 'インプレッサ風', desc: 'ダート耐性', color: 0x0284c7, cssColor: '#38bdf8', stripe: 0xfbbf24, wing: 1.35, maxSpd: 57, accel: 47, turn: 2.28, offGrip: 0.82 },
+      { id: 'evo',     name: 'ランエボ風',   desc: '加速・安定', color: 0xf8fafc, cssColor: '#f8fafc', stripe: 0xdc2626, wing: 1.35, maxSpd: 64, accel: 58, turn: 2.55, offGrip: 0.80 },
+      { id: 'supra',   name: 'スープラ風',   desc: '最高速特化', color: 0xe11d48, cssColor: '#fb7185', stripe: 0x111827, wing: 1.15, maxSpd: 71, accel: 52, turn: 2.25, offGrip: 0.72 },
+      { id: 'gtr',     name: 'GT-R風',       desc: '万能バランス', color: 0x2563eb, cssColor: '#60a5fa', stripe: 0xe2e8f0, wing: 1.20, maxSpd: 68, accel: 56, turn: 2.38, offGrip: 0.78 },
+      { id: 'rx7',     name: 'RX-7風',       desc: '旋回最速',   color: 0xfacc15, cssColor: '#facc15', stripe: 0x111827, wing: 0.95, maxSpd: 66, accel: 55, turn: 2.75, offGrip: 0.75 },
+      { id: 'impreza', name: 'インプレッサ風', desc: 'ダート耐性', color: 0x0284c7, cssColor: '#38bdf8', stripe: 0xfbbf24, wing: 1.35, maxSpd: 65, accel: 57, turn: 2.48, offGrip: 0.90 },
     ];
 
-    // iOS長押しメニュー・選択抑止
     addEventListener('contextmenu', e => e.preventDefault());
     addEventListener('selectstart', e => e.preventDefault());
 
@@ -140,7 +154,7 @@
       carList.appendChild(btn);
     });
 
-    // Three.js セットアップ
+    // Three.js
     const canvas = document.getElementById('gl');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -155,14 +169,13 @@
     dirLight.position.set(120, 220, 90);
     scene.add(dirLight);
 
-    // 右左バラつきコーナーの周回コース
     const CONTROL_POINTS = [
       [0, 0], [120, -10], [220, 75], [190, 200], [70, 230],
       [-20, 150], [-140, 195], [-250, 110], [-210, -30], [-95, -65]
     ].map(([x, z]) => new THREE.Vector3(x, 0, z));
 
     const curve = new THREE.CatmullRomCurve3(CONTROL_POINTS, true, 'catmullrom', 0.5);
-    const ROAD_HALF_W = 24;
+    const ROAD_HALF_W = 26;
     const SAMPLES = 220;
 
     function buildRoadMesh() {
@@ -208,13 +221,10 @@
 
       const chassis = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.4, 7.6), bodyMat);
       chassis.position.y = 1.1; root.add(chassis);
-
       const cabin = new THREE.Mesh(new THREE.BoxGeometry(3.5, 1.1, 3.6), darkMat);
       cabin.position.set(0, 2.2, -0.3); root.add(cabin);
-
       const hoodStripe = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.15, 3.2), stripeMat);
       hoodStripe.position.set(0, 1.85, 1.9); root.add(hoodStripe);
-
       const wing = new THREE.Mesh(new THREE.BoxGeometry(4.8 * spec.wing, 0.35, 1.1), darkMat);
       wing.position.set(0, 2.55, -3.5); root.add(wing);
 
@@ -243,14 +253,15 @@
         const spec = CAR_SPECS[specIdx];
         const mesh = createCarMesh(spec);
         scene.add(mesh);
-        const t = (1 - idx * 0.015) % 1;
+        const t = (1 - idx * 0.012) % 1;
         const p = curve.getPointAt(t);
         const tan = curve.getTangentAt(t).normalize();
         const yaw = Math.atan2(tan.x, tan.z);
         racers.push({
           isPlayer: idx === 0, spec, mesh, pos: p.clone(), yaw, speed: 0,
-          lap: 1, lastT: t, progress: idx === 0 ? 0 : -idx * 0.015,
-          aiTargetOffset: (idx - 2) * 5.5, aiSpeedFactor: 0.86 + idx * 0.035,
+          lap: 1, lastT: t, progress: idx === 0 ? 0 : -idx * 0.012,
+          aiTargetOffset: (idx - 2) * 5.2,
+          aiSpeedFactor: 0.74 + idx * 0.032, // 追いつきやすいAIペース
         });
       });
     }
@@ -262,48 +273,91 @@
       started = true;
     };
 
-    // 入力（PointerCapture＋全解除でiOSの張り付き防止）
-    const input = { up: false, down: false, left: false, right: false };
-    const activePointers = new Map();
-    const kMap = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right' };
+    // 入力：十字スライド（アナログsteer + 任意throttle）＋ GO/BRK ＋ キーボード
+    const input = { steer: 0, up: false, down: false };
+    const keyState = { up: false, down: false, left: false, right: false };
+    const btnState = { up: false, down: false };
+    let dpadPointerId = null;
+    let dpadThrottle = 0; // -1(下)〜+1(上)
 
-    function syncInputFromPointers() {
-      input.left = input.right = input.up = input.down = false;
-      for (const prop of activePointers.values()) input[prop] = true;
-    }
-    function clearAllInputs() {
-      activePointers.clear();
-      input.left = input.right = input.up = input.down = false;
-      document.querySelectorAll('.pads button').forEach(b => b.classList.remove('pressed'));
+    const dpad = document.getElementById('dpad');
+    const knob = document.getElementById('dpad-knob');
+    const MAX_R = 42;
+
+    function resetDpad() {
+      dpadPointerId = null;
+      input.steer = 0;
+      dpadThrottle = 0;
+      knob.style.transform = 'translate3d(0,0,0)';
     }
 
-    function bindPad(id, prop) {
+    function updateDpadFromClient(clientX, clientY) {
+      const rect = dpad.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      let dx = clientX - cx;
+      let dy = clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > MAX_R) {
+        dx = (dx / dist) * MAX_R;
+        dy = (dy / dist) * MAX_R;
+      }
+      knob.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+
+      // デッドゾーンを少し設けて微調整しやすくする
+      const nx = dx / MAX_R;
+      const ny = dy / MAX_R;
+      const dead = 0.14;
+      const signed = v => Math.abs(v) < dead ? 0 : Math.sign(v) * ((Math.abs(v) - dead) / (1 - dead));
+      // 右スライドで右旋回（yawは減る方向なので符号は物理側で反転）
+      input.steer = signed(nx);
+      dpadThrottle = -signed(ny); // 上スライドで前進
+    }
+
+    dpad.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      dpadPointerId = e.pointerId;
+      dpad.setPointerCapture?.(e.pointerId);
+      updateDpadFromClient(e.clientX, e.clientY);
+    });
+    dpad.addEventListener('pointermove', e => {
+      if (e.pointerId !== dpadPointerId) return;
+      e.preventDefault();
+      updateDpadFromClient(e.clientX, e.clientY);
+    });
+    const endDpad = e => {
+      if (e.pointerId === dpadPointerId) resetDpad();
+    };
+    dpad.addEventListener('pointerup', endDpad);
+    dpad.addEventListener('pointercancel', endDpad);
+    dpad.addEventListener('lostpointercapture', endDpad);
+
+    function bindActionBtn(id, prop) {
       const el = document.getElementById(id);
       el.addEventListener('pointerdown', e => {
-        e.preventDefault();
-        el.setPointerCapture?.(e.pointerId);
-        activePointers.set(e.pointerId, prop);
-        el.classList.add('pressed');
-        syncInputFromPointers();
+        e.preventDefault(); el.setPointerCapture?.(e.pointerId);
+        btnState[prop] = true; el.classList.add('pressed');
       });
-      const release = e => {
-        if (!activePointers.has(e.pointerId)) return;
-        activePointers.delete(e.pointerId);
-        el.classList.remove('pressed');
-        syncInputFromPointers();
-      };
-      el.addEventListener('pointerup', release);
-      el.addEventListener('pointercancel', release);
-      el.addEventListener('lostpointercapture', release);
+      const off = e => { btnState[prop] = false; el.classList.remove('pressed'); };
+      el.addEventListener('pointerup', off); el.addEventListener('pointercancel', off); el.addEventListener('lostpointercapture', off);
     }
-    bindPad('btn-l', 'left'); bindPad('btn-r', 'right'); bindPad('btn-a', 'up'); bindPad('btn-b', 'down');
+    bindActionBtn('btn-a', 'up');
+    bindActionBtn('btn-b', 'down');
 
-    addEventListener('keydown', e => { if (kMap[e.code]) { input[kMap[e.code]] = true; e.preventDefault(); } });
-    addEventListener('keyup', e => { if (kMap[e.code]) input[kMap[e.code]] = false; });
+    const kMap = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right' };
+    addEventListener('keydown', e => { if (kMap[e.code]) { keyState[kMap[e.code]] = true; e.preventDefault(); } });
+    addEventListener('keyup', e => { if (kMap[e.code]) keyState[kMap[e.code]] = false; });
+
+    function clearAllInputs() {
+      resetDpad();
+      btnState.up = btnState.down = false;
+      keyState.up = keyState.down = keyState.left = keyState.right = false;
+      document.querySelectorAll('.action-btns button').forEach(b => b.classList.remove('pressed'));
+    }
     addEventListener('blur', clearAllInputs);
     document.addEventListener('visibilitychange', () => { if (document.hidden) clearAllInputs(); });
 
-    // ミニマップ事前計算（コース輪郭）
+    // ミニマップ
     const mapCanvas = document.getElementById('minimap');
     const mapCtx = mapCanvas.getContext('2d');
     const roadPts = curve.getSpacedPoints(160);
@@ -315,12 +369,8 @@
     const padMap = 28;
     const scaleMap = Math.min((mapCanvas.width - padMap * 2) / (maxX - minX), (mapCanvas.height - padMap * 2) / (maxZ - minZ));
     function toMapXY(x, z) {
-      return [
-        padMap + (x - minX) * scaleMap,
-        padMap + (z - minZ) * scaleMap,
-      ];
+      return [padMap + (x - minX) * scaleMap, padMap + (z - minZ) * scaleMap];
     }
-
     function drawMinimap() {
       mapCtx.clearRect(0, 0, mapCanvas.width, mapCanvas.height);
       mapCtx.beginPath();
@@ -333,23 +383,17 @@
       mapCtx.lineWidth = 10;
       mapCtx.stroke();
 
-      // スタート位置マーク
       const [sx, sy] = toMapXY(roadPts[0].x, roadPts[0].z);
       mapCtx.fillStyle = '#22c55e';
       mapCtx.fillRect(sx - 5, sy - 5, 10, 10);
 
-      // 各車の現在地
       racers.forEach(r => {
         const [mx, my] = toMapXY(r.pos.x, r.pos.z);
         mapCtx.beginPath();
         mapCtx.arc(mx, my, r.isPlayer ? 8 : 6, 0, Math.PI * 2);
         mapCtx.fillStyle = r.spec.cssColor;
         mapCtx.fill();
-        if (r.isPlayer) {
-          mapCtx.lineWidth = 3;
-          mapCtx.strokeStyle = '#ffffff';
-          mapCtx.stroke();
-        }
+        if (r.isPlayer) { mapCtx.lineWidth = 3; mapCtx.strokeStyle = '#ffffff'; mapCtx.stroke(); }
       });
     }
 
@@ -384,22 +428,30 @@
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
 
+      const player = racers[0];
+      const playerProgress = player.progress;
+
       for (const r of racers) {
         const info = nearestTrackInfo(r.pos);
         const onRoad = info.dist <= ROAD_HALF_W;
 
         if (r.isPlayer && started) {
-          const steer = (input.left ? 1 : 0) - (input.right ? 1 : 0);
-          const spdFactor = Math.min(1, Math.abs(r.speed) / 14);
-          r.yaw += steer * r.spec.turn * dt * (r.speed >= -1 ? 1 : -1) * (0.35 + 0.65 * spdFactor);
+          const keySteer = (keyState.left ? -1 : 0) + (keyState.right ? 1 : 0);
+          const steerInput = Math.max(-1, Math.min(1, input.steer + keySteer));
+          const spdFactor = Math.min(1, Math.abs(r.speed) / 12);
+          // steerInput > 0（右スライド）で右旋回（yaw減）
+          r.yaw -= steerInput * r.spec.turn * dt * (r.speed >= -1 ? 1 : -1) * (0.45 + 0.55 * spdFactor);
 
           const grip = onRoad ? 1 : r.spec.offGrip;
-          if (input.up) r.speed += r.spec.accel * grip * dt;
-          else if (input.down) r.speed -= r.spec.accel * 0.9 * dt;
-          else r.speed *= Math.pow(0.45, dt);
+          const accelPressed = btnState.up || keyState.up || dpadThrottle > 0.25;
+          const brakePressed = btnState.down || keyState.down || dpadThrottle < -0.35;
+
+          if (accelPressed) r.speed += r.spec.accel * grip * dt;
+          else if (brakePressed) r.speed -= r.spec.accel * 0.95 * dt;
+          else r.speed *= Math.pow(0.55, dt);
 
           const maxSpd = r.spec.maxSpd * grip;
-          r.speed = Math.max(-18, Math.min(maxSpd, r.speed));
+          r.speed = Math.max(-20, Math.min(maxSpd, r.speed));
           hudOff.textContent = onRoad ? '' : 'OFF-ROAD';
         } else {
           const lookT = (info.t + 0.04) % 1;
@@ -414,7 +466,10 @@
           while (diff < -Math.PI) diff += Math.PI * 2;
           r.yaw += diff * Math.min(1, dt * 4.5);
 
-          const targetSpd = started ? r.spec.maxSpd * r.aiSpeedFactor * (onRoad ? 1 : 0.65) : 0;
+          // 離されすぎたときの軽いラバーバンド（差が0.18周以上なら少しだけ減速）
+          const gap = r.progress - playerProgress;
+          const rubber = gap > 0.18 ? 0.86 : 1.0;
+          const targetSpd = started ? r.spec.maxSpd * r.aiSpeedFactor * rubber * (onRoad ? 1 : 0.72) : 0;
           r.speed += (targetSpd - r.speed) * Math.min(1, dt * 2.5);
         }
 
@@ -431,7 +486,6 @@
         r.mesh.rotation.y = r.yaw;
       }
 
-      const player = racers[0];
       const yawDelta = player.yaw - prevPlayerYaw;
       prevPlayerYaw = player.yaw;
       updateBgPanorama(yawDelta);
