@@ -15,8 +15,28 @@
       position: fixed; left: 0; right: 0; top: 0; height: 52%;
       overflow: hidden; z-index: 0; pointer-events: none;
     }
-    #bg-strip { display: flex; height: 100%; will-change: transform; }
-    #bg-strip img { height: 100%; width: auto; flex: 0 0 auto; object-fit: cover; object-position: center 35%; }
+    #bg-strip {
+      position: relative; width: 100%; height: 100%;
+      will-change: transform;
+    }
+    #bg-strip img {
+      display: block; width: 100%; height: 100%;
+      object-fit: cover; object-position: center 40%;
+    }
+    #bg-strip img + img { display: none; }
+
+    /* 横画面：中央配置＋左右へ広げる＋上から少し下へ引き伸ばす */
+    @media (orientation: landscape) {
+      #bg-wrap {
+        left: 50%; width: 132%; height: 64%;
+        transform: translateX(-50%);
+      }
+      #bg-strip img {
+        width: 100%; height: 100%;
+        object-fit: fill;
+        object-position: center 45%;
+      }
+    }
 
     /* 完全不透明の前景マスク（山の合間 / ビルの合間 / 高速は上部全面） */
     #fg-mask {
@@ -25,7 +45,7 @@
     }
     /* 画面下半分は完全に不透明な地面・コース領域（写真なし） */
     #ground-cover {
-      position: fixed; left: 0; right: 0; bottom: 0; height: 48%;
+      position: fixed; left: 0; right: 0; bottom: 0; height: 44%;
       z-index: 2; pointer-events: none;
     }
 
@@ -126,7 +146,7 @@
     <div class="section-label">1. コース選択</div>
     <div class="courses" id="course-list"></div>
 
-    <div class="section-label">2. 背景写真（上半分・合間のみに反映）</div>
+    <div class="section-label">2. 背景写真（横画面は中央配置・左右拡張・少し下伸ばし）</div>
     <div class="photo-bar">
       <span id="photo-name">デフォルト背景</span>
       <div class="btns">
@@ -186,7 +206,8 @@
         fogColor: 0x1b3b23,
         fogDensity: 0.0018,
         groundCss: 'linear-gradient(to bottom, #1b3b23 0%, #142c1a 100%)',
-        bgHeight: '52%',
+        bgHeightPortrait: '52%',
+        bgHeightLandscape: '64%',
         bgFilter: 'saturate(1.06) contrast(1.04)',
         points: [
           [-260, -180], [-80, -180], [110, -180], [290, -180],
@@ -206,7 +227,8 @@
         fogColor: 0x120d24,
         fogDensity: 0.0021,
         groundCss: 'linear-gradient(to bottom, #120d24 0%, #0b0717 100%)',
-        bgHeight: '50%',
+        bgHeightPortrait: '50%',
+        bgHeightLandscape: '60%',
         bgFilter: 'brightness(0.75) contrast(1.2) saturate(1.25)',
         points: [
           [-240, -160], [-40, -160], [160, -160], [310, -120],
@@ -225,7 +247,8 @@
         fogColor: 0x182232,
         fogDensity: 0.0012,
         groundCss: 'linear-gradient(to bottom, #1e293b 0%, #0f172a 100%)',
-        bgHeight: '56%',
+        bgHeightPortrait: '56%',
+        bgHeightLandscape: '68%',
         bgFilter: 'brightness(1.0) contrast(1.05)',
         points: [
           [-420, -210], [-140, -210], [140, -210], [420, -210],
@@ -294,8 +317,8 @@
       g.fillStyle = sky; g.fillRect(0, 0, 1600, 420);
       return c.toDataURL('image/png');
     }
-    const imgA = new Image(), imgB = new Image();
-    strip.append(imgA, imgB);
+    const imgA = new Image();
+    strip.append(imgA);
 
     let customPhotoUrl = '';
     const photoNameEl = document.getElementById('photo-name');
@@ -315,7 +338,6 @@
       applyBgImage();
     });
 
-    // 完全不透明の前景マスク（山の合間・ビルの隙間からだけ写真が覗く）
     const fgMask = document.getElementById('fg-mask');
     function renderCourseMask(courseId) {
       if (courseId === 'mountain') {
@@ -336,7 +358,6 @@
           <rect x="1100" y="105" width="100" height="295" fill="#0d091b"/>
         `;
       } else {
-        // 高速道路は上部全面に写真を見せるためマスクなし
         fgMask.style.display = 'none';
         fgMask.innerHTML = '';
       }
@@ -374,8 +395,8 @@
     function applyBgImage() {
       const spec = COURSE_SPECS[selectedCourseIdx];
       const src = customPhotoUrl || buildFallbackPanorama(spec.id);
-      imgA.src = imgB.src = src;
-      bgWrap.style.height = spec.bgHeight;
+      imgA.src = src;
+      bgWrap.style.height = isLandscape() ? spec.bgHeightLandscape : spec.bgHeightPortrait;
       strip.style.filter = spec.bgFilter;
       document.getElementById('ground-cover').style.background = spec.groundCss;
       renderCourseMask(spec.id);
@@ -633,13 +654,13 @@
       return { t: bestT, dist: Math.sqrt(bestD2), pt: bestPt };
     }
 
-    let bgScrollX = 0;
+    let bgPanPx = 0;
     function updateBgPanorama(yawDelta) {
-      const w = imgA.clientWidth || innerWidth;
-      if (w <= 0) return;
-      bgScrollX = (bgScrollX + yawDelta * w * 0.45) % w;
-      if (bgScrollX > 0) bgScrollX -= w;
-      strip.style.transform = `translate3d(${bgScrollX}px, 0, 0)`;
+      const wrapW = bgWrap.clientWidth || innerWidth;
+      if (wrapW <= 0) return;
+      const maxPan = isLandscape() ? wrapW * 0.14 : wrapW * 0.18;
+      bgPanPx = Math.max(-maxPan, Math.min(maxPan, bgPanPx + yawDelta * wrapW * 0.35));
+      strip.style.transform = `translate3d(${bgPanPx}px, 0, 0)`;
     }
 
     let last = performance.now(), prevPlayerYaw = racers[0].yaw;
@@ -766,6 +787,7 @@
 
     addEventListener('resize', () => {
       applyPadLayout();
+      applyBgImage();
       camera.aspect = innerWidth / innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(innerWidth, innerHeight);
